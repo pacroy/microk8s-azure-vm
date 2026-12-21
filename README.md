@@ -309,7 +309,8 @@ SSH into the VM and execute the command below.
 
 ### NSG inbound rules
 
-The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud. Configure `http_access_rules` to restrict public HTTP/HTTPS access; otherwise it remains open to the Internet. Azure's default `AllowVnetInBound` rule still allows traffic from the virtual network and connected networks, so these settings do not restrict private access.
+The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud.
+Configure `http_access_rules` to restrict public HTTP/HTTPS access; otherwise it remains open to the Internet. Azure's default `AllowVnetInBound` rule still allows traffic from the virtual network and connected networks, so these settings do not restrict private access.
 
 For an existing deployment, run the following `terraform destroy` command using the previous configuration, then switch to this version before running `terraform apply`. This removes the old priority-100 rule.
 
