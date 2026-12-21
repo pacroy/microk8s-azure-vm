@@ -152,7 +152,7 @@ Use this method if you use your personal credential to log in Azure.
     terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
     ```
 
-    Rules are assigned priorities 200, 210, and so on in list order. With no rules, HTTP and HTTPS are accessible from the Internet.
+    `source_ip_ranges` accepts IP addresses or CIDR ranges. A single entry can also be an Azure service tag, for example `["AzureFrontDoor.Backend"]`. Rules are assigned priorities 200, 210, and so on in list order. With no rules, HTTP and HTTPS are accessible from the Internet.
 
 ### C. Configure and Connect
 

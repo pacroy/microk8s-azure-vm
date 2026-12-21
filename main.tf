@@ -10,8 +10,8 @@ resource "azurerm_network_security_rule" "allow_https" {
     } : {
     for index, rule in var.http_access_rules : rule.name => {
       priority                = 200 + index * 10
-      source_address_prefix   = null
-      source_address_prefixes = rule.source_ip_ranges
+      source_address_prefix   = length(rule.source_ip_ranges) == 1 ? rule.source_ip_ranges[0] : null
+      source_address_prefixes = length(rule.source_ip_ranges) == 1 ? null : rule.source_ip_ranges
     }
   }
 
