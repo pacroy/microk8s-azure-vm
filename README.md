@@ -311,14 +311,14 @@ SSH into the VM and execute the command below.
 
 The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud. Configure `http_access_rules` to restrict public HTTP/HTTPS access; otherwise it remains open to the Internet. Azure's default `AllowVnetInBound` rule still allows traffic from the virtual network and connected networks, so these settings do not restrict private access.
 
-For an existing deployment, run the following `terraform destroy` command using the previous configuration, then switch to this version before running `terraform apply`. This removes the old priority-100 rule and avoids targeting errors from the new `moved` blocks.
+For an existing deployment, run the following `terraform destroy` command using the previous configuration, then switch to this version before running `terraform apply`. This removes the old priority-100 rule.
 
 ```sh
 terraform destroy -target=azurerm_network_security_rule.allow_control -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix"
 terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix"
 ```
 
-Control access from the old IP ranges stops when the rule is removed.
+Control access from the old IP ranges stops when the rule is removed. The apply transfers management of the remaining rules to the NSG without separately deleting them. NSG rules are managed together; any rules added outside this configuration will be removed.
 
 ### Ingress Controller Migration (v2.4.0+)
 

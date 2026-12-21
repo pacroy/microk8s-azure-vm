@@ -2,57 +2,53 @@ resource "azurerm_network_security_group" "default" {
   name                = join("-", [module.naming.network_security_group.name, "default"])
   location            = local.location
   resource_group_name = local.resource_group_name
-}
 
-resource "azurerm_network_security_rule" "allow_https" {
-  for_each = length(var.http_access_rules) == 0 ? {
-    AllowHTTPsFromInternet = { priority = 200, source_address_prefix = "Internet", source_address_prefixes = null }
-    } : {
-    for index, rule in var.http_access_rules : rule.name => {
-      priority                = 200 + index * 10
-      source_address_prefix   = length(rule.source_ip_ranges) == 1 ? rule.source_ip_ranges[0] : null
-      source_address_prefixes = length(rule.source_ip_ranges) == 1 ? null : rule.source_ip_ranges
-    }
+  security_rule {
+    name                       = "AllowControlFromAzureCloud"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = "AzureCloud"
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_ranges    = [local.ssh_vm_port, "16443"]
   }
 
-  resource_group_name         = local.resource_group_name
-  network_security_group_name = azurerm_network_security_group.default.name
+  dynamic "security_rule" {
+    for_each = length(var.http_access_rules) == 0 ? [{
+      name = "AllowHTTPsFromInternet", source_ip_ranges = ["Internet"]
+    }] : var.http_access_rules
 
-  direction                  = "Inbound"
-  source_address_prefix      = each.value.source_address_prefix
-  source_address_prefixes    = each.value.source_address_prefixes
-  source_port_range          = "*"
-  destination_address_prefix = "*"
-  destination_port_ranges    = [local.http_port, local.https_port]
-  protocol                   = "Tcp"
-  access                     = "Allow"
-  priority                   = each.value.priority
-  name                       = each.key
+    content {
+      name                       = security_rule.value.name
+      priority                   = 200 + security_rule.key * 10
+      direction                  = "Inbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_address_prefix      = length(security_rule.value.source_ip_ranges) == 1 ? security_rule.value.source_ip_ranges[0] : null
+      source_address_prefixes    = length(security_rule.value.source_ip_ranges) == 1 ? null : security_rule.value.source_ip_ranges
+      source_port_range          = "*"
+      destination_address_prefix = "*"
+      destination_port_ranges    = [local.http_port, local.https_port]
+    }
+  }
 }
 
-moved {
+removed {
   from = azurerm_network_security_rule.allow_https
-  to   = azurerm_network_security_rule.allow_https["AllowHTTPsFromInternet"]
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_network_security_rule" "allow_azurecloud" {
-  resource_group_name         = local.resource_group_name
-  network_security_group_name = azurerm_network_security_group.default.name
+removed {
+  from = azurerm_network_security_rule.allow_azurecloud
 
-  direction                  = "Inbound"
-  source_address_prefix      = "AzureCloud"
-  source_port_range          = "*"
-  destination_address_prefix = "*"
-  destination_port_ranges    = [local.ssh_vm_port, "16443"]
-  protocol                   = "Tcp"
-  access                     = "Allow"
-  priority                   = 100
-  name                       = "AllowControlFromAzureCloud"
-}
-
-moved {
-  from = azurerm_network_security_rule.allow_azurecloud[0]
-  to   = azurerm_network_security_rule.allow_azurecloud
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "azurerm_virtual_network" "main" {
