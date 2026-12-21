@@ -9,8 +9,8 @@ This [Terraform](https://www.terraform.io/) project deploys and configures a sin
 The following resources will be created:
 
 - A virtual network with one `default` subnet associated with a network security group that allow:
-  - Incoming SSH (port 22) and kubectl (port 16443) traffics from the specified IP address or range to the VM
-  - Incoming HTTP and HTTPs traffics from the Internet to randomized NodePorts of the NGINX ingress controller
+  - Incoming SSH (randomized VM port) and kubectl (port 16443) traffic from AzureCloud
+  - Incoming HTTP and HTTPS traffic to randomized NodePorts of the NGINX ingress controller from the Internet by default, or from configured IP ranges
 - A Linux virtual machine (Ubuntu 24.04 LTS) deployed in the `default` subnet.
 - A public IP for the public load balancer.
 - A public load balancer that will route:
@@ -71,7 +71,7 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | ------------------- | ------------------------------------------------------------------- |
     | resource_group_name | Resource group name to provision all resources.                     |
     | suffix              | Suffix of all resource names.                                       |
-    | ip_address          | IP address or range to allow access to the control ports of the VM. |
+    | http_access_rules   | Optional named IP ranges allowed to access HTTP and HTTPS.          |
 
     *Note: See all variables in [variables.tf](variables.tf)*
 
@@ -146,13 +146,17 @@ Use this method if you use your personal credential to log in Azure.
     terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix"
     ```
 
-    If you want to specify your IP address ranges, add `-var ip_address_list` like this:
+    To restrict HTTP and HTTPS access to specific IP ranges, add `-var http_access_rules` like this:
 
     ```sh
-    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var ip_address_list='["1.2.3.4/24","5.6.7.8/24"]'
+    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
     ```
 
+    Rules are assigned priorities 200, 210, and so on in list order. With no rules, HTTP and HTTPS are accessible from the Internet.
+
 ### C. Configure and Connect
+
+Run SSH, SCP, and kubectl from a host in AzureCloud; other Internet sources cannot access the control ports.
 
 1. Once apply completed, create SSH key file as you need this to SSH into the VM.
 
@@ -302,6 +306,19 @@ SSH into the VM and execute the command below.
 ```
 
 ## Migration Notes
+
+### NSG inbound rules
+
+The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Control access is now always limited to AzureCloud. Configure `http_access_rules` to restrict HTTP/HTTPS access; otherwise it remains open to the Internet.
+
+For an existing deployment, remove the old priority-100 rule before applying the new configuration to avoid an Azure NSG priority conflict:
+
+```sh
+terraform destroy -target=azurerm_network_security_rule.allow_control
+terraform apply
+```
+
+Control access from the old IP ranges stops when the rule is removed.
 
 ### Ingress Controller Migration (v2.4.0+)
 

@@ -16,10 +16,6 @@ terraform {
       source  = "hashicorp/cloudinit"
       version = "~>2.4.0"
     }
-    http = {
-      source  = "hashicorp/http"
-      version = "~>3.4.3"
-    }
   }
   required_version = "~> 1.15"
 }
@@ -35,7 +31,4 @@ provider "tls" {
 }
 
 provider "cloudinit" {
-}
-
-provider "http" {
 }

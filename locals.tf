@@ -65,10 +65,6 @@ data "cloudinit_config" "init" {
   }
 }
 
-data "http" "ip_address" {
-  url = "http://ipv4.icanhazip.com"
-}
-
 locals {
   resource_group_name           = var.resource_group_name
   location                      = coalesce(var.location, data.azurerm_resource_group.main.location)
@@ -88,8 +84,6 @@ locals {
   enable_cert_manager           = var.enable_cert_manager
   vm_update_schedule_start_date = formatdate("YYYY-MM-DD", timestamp())
 
-  ip_address      = var.ip_address_list != null ? null : coalesce(var.ip_address, chomp(data.http.ip_address.response_body))
-  ip_address_list = var.ip_address_list
 }
 
 module "naming" {

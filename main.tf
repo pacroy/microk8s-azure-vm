@@ -4,39 +4,38 @@ resource "azurerm_network_security_group" "default" {
   resource_group_name = local.resource_group_name
 }
 
-resource "azurerm_network_security_rule" "allow_control" {
-  resource_group_name         = local.resource_group_name
-  network_security_group_name = azurerm_network_security_group.default.name
-
-  direction                  = "Inbound"
-  source_address_prefix      = local.ip_address
-  source_address_prefixes    = local.ip_address_list
-  source_port_range          = "*"
-  destination_address_prefix = "*"
-  destination_port_ranges    = [local.ssh_vm_port, "16443"]
-  protocol                   = "Tcp"
-  access                     = "Allow"
-  priority                   = 100
-  name                       = "AllowControlFromIP"
-}
-
 resource "azurerm_network_security_rule" "allow_https" {
+  for_each = length(var.http_access_rules) == 0 ? {
+    AllowHTTPsFromInternet = { priority = 200, source_address_prefix = "Internet", source_address_prefixes = null }
+    } : {
+    for index, rule in var.http_access_rules : rule.name => {
+      priority                = 200 + index * 10
+      source_address_prefix   = null
+      source_address_prefixes = rule.source_ip_ranges
+    }
+  }
+
   resource_group_name         = local.resource_group_name
   network_security_group_name = azurerm_network_security_group.default.name
 
   direction                  = "Inbound"
-  source_address_prefix      = "Internet"
+  source_address_prefix      = each.value.source_address_prefix
+  source_address_prefixes    = each.value.source_address_prefixes
   source_port_range          = "*"
   destination_address_prefix = "*"
   destination_port_ranges    = [local.http_port, local.https_port]
   protocol                   = "Tcp"
   access                     = "Allow"
-  priority                   = 110
-  name                       = "AllowHTTPsFromInternet"
+  priority                   = each.value.priority
+  name                       = each.key
+}
+
+moved {
+  from = azurerm_network_security_rule.allow_https
+  to   = azurerm_network_security_rule.allow_https["AllowHTTPsFromInternet"]
 }
 
 resource "azurerm_network_security_rule" "allow_azurecloud" {
-  count                       = var.allow_kubectl_from_azurecloud ? 1 : 0
   resource_group_name         = local.resource_group_name
   network_security_group_name = azurerm_network_security_group.default.name
 
@@ -47,8 +46,13 @@ resource "azurerm_network_security_rule" "allow_azurecloud" {
   destination_port_ranges    = [local.ssh_vm_port, "16443"]
   protocol                   = "Tcp"
   access                     = "Allow"
-  priority                   = 120
+  priority                   = 100
   name                       = "AllowControlFromAzureCloud"
+}
+
+moved {
+  from = azurerm_network_security_rule.allow_azurecloud[0]
+  to   = azurerm_network_security_rule.allow_azurecloud
 }
 
 resource "azurerm_virtual_network" "main" {
