@@ -309,7 +309,7 @@ SSH into the VM and execute the command below.
 
 ### NSG inbound rules
 
-The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Control access is now always limited to AzureCloud. Configure `http_access_rules` to restrict HTTP/HTTPS access; otherwise it remains open to the Internet.
+The `ip_address`, `ip_address_list` inputs and `ip_address` output have been removed. AzureCloud control access is enabled by default and can be disabled with `allow_kubectl_from_azurecloud = false`. Configure `http_access_rules` to restrict HTTP/HTTPS access; otherwise it remains open to the Internet.
 
 For an existing deployment, remove the old priority-100 rule before applying the new configuration to avoid an Azure NSG priority conflict:
 

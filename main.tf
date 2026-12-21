@@ -36,6 +36,7 @@ moved {
 }
 
 resource "azurerm_network_security_rule" "allow_azurecloud" {
+  count                       = var.allow_kubectl_from_azurecloud ? 1 : 0
   resource_group_name         = local.resource_group_name
   network_security_group_name = azurerm_network_security_group.default.name
 
@@ -51,8 +52,8 @@ resource "azurerm_network_security_rule" "allow_azurecloud" {
 }
 
 moved {
-  from = azurerm_network_security_rule.allow_azurecloud[0]
-  to   = azurerm_network_security_rule.allow_azurecloud
+  from = azurerm_network_security_rule.allow_azurecloud
+  to   = azurerm_network_security_rule.allow_azurecloud[0]
 }
 
 resource "azurerm_virtual_network" "main" {
