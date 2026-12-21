@@ -2,53 +2,53 @@ resource "azurerm_network_security_group" "default" {
   name                = join("-", [module.naming.network_security_group.name, "default"])
   location            = local.location
   resource_group_name = local.resource_group_name
+
+  security_rule {
+    name                       = "AllowControlFromAzureCloud"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = "AzureCloud"
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_ranges    = [local.ssh_vm_port, "16443"]
+  }
+
+  dynamic "security_rule" {
+    for_each = length(var.http_access_rules) == 0 ? [{
+      name = "AllowHTTPsFromInternet", source_ip_ranges = ["Internet"]
+    }] : var.http_access_rules
+
+    content {
+      name                       = security_rule.value.name
+      priority                   = 200 + security_rule.key * 10
+      direction                  = "Inbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_address_prefix      = length(security_rule.value.source_ip_ranges) == 1 ? security_rule.value.source_ip_ranges[0] : null
+      source_address_prefixes    = length(security_rule.value.source_ip_ranges) == 1 ? null : security_rule.value.source_ip_ranges
+      source_port_range          = "*"
+      destination_address_prefix = "*"
+      destination_port_ranges    = [local.http_port, local.https_port]
+    }
+  }
 }
 
-resource "azurerm_network_security_rule" "allow_control" {
-  resource_group_name         = local.resource_group_name
-  network_security_group_name = azurerm_network_security_group.default.name
+removed {
+  from = azurerm_network_security_rule.allow_https
 
-  direction                  = "Inbound"
-  source_address_prefix      = local.ip_address
-  source_address_prefixes    = local.ip_address_list
-  source_port_range          = "*"
-  destination_address_prefix = "*"
-  destination_port_ranges    = [local.ssh_vm_port, "16443"]
-  protocol                   = "Tcp"
-  access                     = "Allow"
-  priority                   = 100
-  name                       = "AllowControlFromIP"
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_network_security_rule" "allow_https" {
-  resource_group_name         = local.resource_group_name
-  network_security_group_name = azurerm_network_security_group.default.name
+removed {
+  from = azurerm_network_security_rule.allow_azurecloud
 
-  direction                  = "Inbound"
-  source_address_prefix      = "Internet"
-  source_port_range          = "*"
-  destination_address_prefix = "*"
-  destination_port_ranges    = [local.http_port, local.https_port]
-  protocol                   = "Tcp"
-  access                     = "Allow"
-  priority                   = 110
-  name                       = "AllowHTTPsFromInternet"
-}
-
-resource "azurerm_network_security_rule" "allow_azurecloud" {
-  count                       = var.allow_kubectl_from_azurecloud ? 1 : 0
-  resource_group_name         = local.resource_group_name
-  network_security_group_name = azurerm_network_security_group.default.name
-
-  direction                  = "Inbound"
-  source_address_prefix      = "AzureCloud"
-  source_port_range          = "*"
-  destination_address_prefix = "*"
-  destination_port_ranges    = [local.ssh_vm_port, "16443"]
-  protocol                   = "Tcp"
-  access                     = "Allow"
-  priority                   = 120
-  name                       = "AllowControlFromAzureCloud"
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "azurerm_virtual_network" "main" {
