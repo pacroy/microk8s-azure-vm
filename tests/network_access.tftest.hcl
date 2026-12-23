@@ -1,12 +1,21 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  mock_resource "azurerm_virtual_network" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/virtualNetworks/test"
+    }
+  }
+}
 mock_provider "random" {}
 mock_provider "tls" {}
 mock_provider "cloudinit" {}
 
 variables {
-  resource_group_name = "test-rg"
-  location            = "eastus"
-  suffix              = "test"
+  resource_group_name             = "test-rg"
+  location                        = "eastus"
+  suffix                          = "test"
+  application_hostname            = "bookstack.example.com"
+  frontdoor_private_link_location = "eastus"
+  retain_public_web               = true
 }
 
 run "default_access" {

@@ -70,7 +70,19 @@ resource "azurerm_lb_rule" "kubectl" {
   disable_outbound_snat          = true
 }
 
+moved {
+  from = azurerm_lb_rule.http
+  to   = azurerm_lb_rule.http[0]
+}
+
+moved {
+  from = azurerm_lb_rule.https
+  to   = azurerm_lb_rule.https[0]
+}
+
 resource "azurerm_lb_rule" "http" {
+  count = var.retain_public_web ? 1 : 0
+
   loadbalancer_id = azurerm_lb.main.id
   name            = "rule-http"
 
@@ -84,6 +96,8 @@ resource "azurerm_lb_rule" "http" {
 }
 
 resource "azurerm_lb_rule" "https" {
+  count = var.retain_public_web ? 1 : 0
+
   loadbalancer_id = azurerm_lb.main.id
   name            = "rule-https"
 

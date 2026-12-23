@@ -1,0 +1,111 @@
+resource "azurerm_cdn_frontdoor_profile" "main" {
+  name                = "afd-${local.suffix}"
+  resource_group_name = local.resource_group_name
+  sku_name            = "Premium_AzureFrontDoor"
+
+  depends_on = [azurerm_private_link_service.ingress]
+}
+
+resource "azurerm_cdn_frontdoor_endpoint" "main" {
+  name                     = "afd-${local.random_id}"
+  cdn_frontdoor_profile_id = azurerm_cdn_frontdoor_profile.main.id
+}
+
+resource "azurerm_cdn_frontdoor_origin_group" "main" {
+  name                     = "private-ingress"
+  cdn_frontdoor_profile_id = azurerm_cdn_frontdoor_profile.main.id
+  session_affinity_enabled = false
+
+  health_probe {
+    interval_in_seconds = 60
+    path                = var.frontdoor_health_probe_path
+    protocol            = "Https"
+    request_type        = "GET"
+  }
+
+  load_balancing {}
+}
+
+resource "azurerm_cdn_frontdoor_origin" "main" {
+  name                           = "private-ingress"
+  cdn_frontdoor_origin_group_id  = azurerm_cdn_frontdoor_origin_group.main.id
+  host_name                      = var.application_hostname
+  origin_host_header             = var.application_hostname
+  certificate_name_check_enabled = true
+  https_port                     = 443
+
+  private_link {
+    location               = var.frontdoor_private_link_location
+    private_link_target_id = azurerm_private_link_service.ingress.id
+  }
+
+  depends_on = [azurerm_private_link_service.ingress]
+}
+
+resource "azurerm_cdn_frontdoor_custom_domain" "main" {
+  name                     = "application"
+  cdn_frontdoor_profile_id = azurerm_cdn_frontdoor_profile.main.id
+  host_name                = var.application_hostname
+
+  tls {
+    certificate_type = "ManagedCertificate"
+    minimum_version  = "TLS12"
+  }
+}
+
+resource "azurerm_cdn_frontdoor_firewall_policy" "main" {
+  name                = "waf${local.random_id}"
+  resource_group_name = local.resource_group_name
+  sku_name            = azurerm_cdn_frontdoor_profile.main.sku_name
+  enabled             = true
+  mode                = var.waf_mode
+
+  managed_rule {
+    type    = "Microsoft_DefaultRuleSet"
+    version = "2.1"
+    action  = "Block"
+  }
+}
+
+resource "azurerm_cdn_frontdoor_security_policy" "main" {
+  count = var.frontdoor_route_enabled ? 1 : 0
+
+  name                     = "application"
+  cdn_frontdoor_profile_id = azurerm_cdn_frontdoor_profile.main.id
+
+  security_policies {
+    firewall {
+      cdn_frontdoor_firewall_policy_id = azurerm_cdn_frontdoor_firewall_policy.main.id
+      association {
+        domain {
+          cdn_frontdoor_domain_id = azurerm_cdn_frontdoor_custom_domain.main.id
+        }
+        patterns_to_match = ["/*"]
+      }
+    }
+  }
+}
+
+resource "azurerm_cdn_frontdoor_route" "main" {
+  count = var.frontdoor_route_enabled ? 1 : 0
+
+  name                            = "application"
+  cdn_frontdoor_endpoint_id       = azurerm_cdn_frontdoor_endpoint.main.id
+  cdn_frontdoor_origin_group_id   = azurerm_cdn_frontdoor_origin_group.main.id
+  cdn_frontdoor_origin_ids        = [azurerm_cdn_frontdoor_origin.main.id]
+  cdn_frontdoor_custom_domain_ids = [azurerm_cdn_frontdoor_custom_domain.main.id]
+  patterns_to_match               = ["/*"]
+  supported_protocols             = ["Http", "Https"]
+  forwarding_protocol             = "HttpsOnly"
+  https_redirect_enabled          = true
+  link_to_default_domain          = false
+
+  depends_on = [azurerm_cdn_frontdoor_security_policy.main]
+}
+
+resource "azurerm_cdn_frontdoor_custom_domain_association" "main" {
+  count = var.frontdoor_route_enabled ? 1 : 0
+
+  cdn_frontdoor_custom_domain_id = azurerm_cdn_frontdoor_custom_domain.main.id
+  cdn_frontdoor_route_ids        = [azurerm_cdn_frontdoor_route.main[0].id]
+}

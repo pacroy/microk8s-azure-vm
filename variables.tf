@@ -4,7 +4,7 @@ variable "resource_group_name" {
 }
 
 variable "http_access_rules" {
-  description = "Ordered HTTP/HTTPS inbound rules. An empty list allows access from the Internet."
+  description = "Ordered legacy HTTP/HTTPS inbound rules, used only while retain_public_web is true. An empty list allows access from the Internet."
   type = list(object({
     name             = string
     source_ip_ranges = list(string)
@@ -22,13 +22,67 @@ variable "http_access_rules" {
       length(distinct([for rule in var.http_access_rules : try(lower(rule.name), "")])) == length(var.http_access_rules) &&
       alltrue([for rule in var.http_access_rules : try(
         can(regex("^[A-Za-z0-9]([A-Za-z0-9_.-]{0,78}[A-Za-z0-9_])?$", rule.name)) &&
-        lower(rule.name) != "allowcontrolfromazurecloud" &&
+        !contains(["allowcontrolfromazurecloud", "allowprivatelinkingress", "allowingresshealthprobe", "denyotherwebingress"], lower(rule.name)) &&
         length(rule.source_ip_ranges) > 0 &&
         alltrue([for range in rule.source_ip_ranges : length(trimspace(range)) > 0]),
         false
       )])
     )
     error_message = "HTTP/HTTPS rules must have unique valid names and at least one non-empty source IP range."
+  }
+}
+
+variable "retain_public_web" {
+  description = "Temporarily retain the legacy public HTTP/HTTPS path during migration. This bypasses WAF."
+  type        = bool
+  default     = false
+}
+
+variable "application_hostname" {
+  description = "Public application hostname used for Front Door and the origin certificate."
+  type        = string
+
+  validation {
+    condition     = length(var.application_hostname) <= 64 && can(regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$", var.application_hostname))
+    error_message = "application_hostname must be a non-wildcard FQDN of at most 64 characters."
+  }
+}
+
+variable "frontdoor_private_link_location" {
+  description = "Azure region supported by Front Door Private Link, preferably near the origin."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.frontdoor_private_link_location)) > 0
+    error_message = "frontdoor_private_link_location must be a supported Azure region."
+  }
+}
+
+variable "frontdoor_route_enabled" {
+  description = "Create the custom-domain route and WAF association after validating domain ownership."
+  type        = bool
+  default     = false
+}
+
+variable "frontdoor_health_probe_path" {
+  description = "Application path that returns HTTP 200 without authentication for an HTTPS GET."
+  type        = string
+  default     = "/"
+
+  validation {
+    condition     = startswith(var.frontdoor_health_probe_path, "/")
+    error_message = "The health probe path must start with /."
+  }
+}
+
+variable "waf_mode" {
+  description = "Start in Detection; use Prevention only after reviewing and tuning expected application traffic."
+  type        = string
+  default     = "Detection"
+
+  validation {
+    condition     = contains(["Detection", "Prevention"], var.waf_mode)
+    error_message = "waf_mode must be Detection or Prevention."
   }
 }
 
