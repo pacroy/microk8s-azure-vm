@@ -16,11 +16,27 @@ resource "azurerm_lb_backend_address_pool" "private_ingress" {
   name            = "ingress"
 }
 
+moved {
+  from = azurerm_lb_backend_address_pool_address.private_ingress
+  to   = azurerm_lb_backend_address_pool_address.private_ingress[0]
+}
+
 resource "azurerm_lb_backend_address_pool_address" "private_ingress" {
+  # Retain this zero-count resource so Terraform destroys old IP membership before adding the NIC.
+  count = 0
+
   name                    = "vm"
   backend_address_pool_id = azurerm_lb_backend_address_pool.private_ingress.id
   virtual_network_id      = azurerm_virtual_network.main.id
   ip_address              = azurerm_linux_virtual_machine.main.private_ip_address
+}
+
+resource "azurerm_network_interface_backend_address_pool_association" "private_ingress" {
+  network_interface_id    = azurerm_network_interface.main.id
+  ip_configuration_name   = azurerm_network_interface.main.ip_configuration[0].name
+  backend_address_pool_id = azurerm_lb_backend_address_pool.private_ingress.id
+
+  depends_on = [azurerm_lb_backend_address_pool_address.private_ingress]
 }
 
 resource "azurerm_lb_probe" "private_ingress" {
@@ -54,4 +70,6 @@ resource "azurerm_private_link_service" "ingress" {
     subnet_id = "${azurerm_virtual_network.main.id}/subnets/private-link-nat"
     primary   = true
   }
+
+  depends_on = [azurerm_network_interface_backend_address_pool_association.private_ingress]
 }

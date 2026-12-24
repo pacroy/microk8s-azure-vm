@@ -421,6 +421,19 @@ SSH into the VM and execute the command below.
 
 ## Migration Notes
 
+### Private Link backend pool
+
+Azure Private Link Service requires a NIC-based backend pool. This version
+replaces the private ingress pool's IP-based member with an association to the
+VM's network interface. For an existing or partially applied deployment,
+Terraform removes the old member before adding the NIC; do not remove the
+zero-count migration resource or its dependency until this migration has
+completed. Expect a temporary interruption of private ingress while the pool
+is empty. Review the plan before applying and confirm it removes the old
+private ingress backend address and adds the NIC association. The public load
+balancer's backend, including SSH, kubectl, and outbound rules, is unchanged.
+Afterward verify the Private Link connection and origin health before cutover.
+
 ### NSG inbound rules
 
 The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud.

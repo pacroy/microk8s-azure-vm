@@ -29,6 +29,8 @@ run "private_by_default" {
       one([for rule in azurerm_network_security_group.default.security_rule : rule if rule.name == "AllowControlFromAzureCloud"]).source_address_prefix == "AzureCloud" &&
       azurerm_lb_rule.kubectl.backend_port == 16443 &&
       azurerm_lb_outbound_rule.main.protocol == "All" &&
+      length(azurerm_lb_backend_address_pool_address.private_ingress) == 0 &&
+      azurerm_network_interface_backend_address_pool_association.private_ingress.ip_configuration_name == azurerm_network_interface.main.ip_configuration[0].name &&
       one([for subnet in azurerm_virtual_network.main.subnet : subnet if subnet.name == "private-link-nat"]).private_link_service_network_policies_enabled == false
     )
     error_message = "The default configuration must deny direct ingress and allow the Private Link NAT subnet."
