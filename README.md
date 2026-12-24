@@ -281,6 +281,16 @@ zone, or the equivalent least-privilege DNS record permissions. Set `email` to
 an address monitored for ACME notifications. With
 `dns01_azure` unset, no ClusterIssuer is installed or installer prepared.
 
+Before the first apply, check public CAA records for the application hostname,
+its CNAME target if applicable, and parent domains when no closer CAA record
+exists. Front Door's managed certificate uses DigiCert: if CAA restricts
+issuance, authorize it with `0 issue "digicert.com"`. Preserve other required
+issuer authorizations, such as `0 issue "letsencrypt.org"` for the origin
+certificate. A new CAA record at the hostname overrides inherited parent CAA
+records, so include all needed issuers there. If no CAA records apply, no CAA
+record is required. Verify changes in public DNS and allow for cached TTLs
+before retrying failed Front Door custom-domain provisioning.
+
 1. Apply with `frontdoor_route_enabled=false` and `waf_mode="Detection"`.
    Enable Azure Front Door WAF diagnostic logs to a suitable destination and
    apply appropriate retention and access controls before testing. The initial
@@ -420,6 +430,19 @@ SSH into the VM and execute the command below.
 ```
 
 ## Migration Notes
+
+### Private Link backend pool
+
+Azure Private Link Service requires a NIC-based backend pool. This version
+replaces the private ingress pool's IP-based member with an association to the
+VM's network interface. For an existing or partially applied deployment,
+Terraform removes the old member before adding the NIC; do not remove the
+zero-count migration resource or its dependency until this migration has
+completed. Expect a temporary interruption of private ingress while the pool
+is empty. Review the plan before applying and confirm it removes the old
+private ingress backend address and adds the NIC association. The public load
+balancer's backend, including SSH, kubectl, and outbound rules, is unchanged.
+Afterward verify the Private Link connection and origin health before cutover.
 
 ### NSG inbound rules
 
