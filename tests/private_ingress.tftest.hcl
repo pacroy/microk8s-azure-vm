@@ -4,10 +4,69 @@ mock_provider "azurerm" {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/virtualNetworks/test"
     }
   }
+  mock_resource "azurerm_cdn_frontdoor_profile" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test"
+    }
+  }
+  mock_resource "azurerm_cdn_frontdoor_endpoint" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/afdEndpoints/afd-abcdefg"
+    }
+  }
+  mock_resource "azurerm_cdn_frontdoor_origin_group" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/originGroups/private-ingress"
+    }
+  }
+  mock_resource "azurerm_cdn_frontdoor_origin" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/originGroups/private-ingress/origins/private-ingress"
+    }
+  }
+  mock_resource "azurerm_cdn_frontdoor_custom_domain" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/customDomains/application"
+    }
+  }
+  mock_resource "azurerm_cdn_frontdoor_firewall_policy" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/frontDoorWebApplicationFirewallPolicies/wafabcdefg"
+    }
+  }
+  mock_resource "azurerm_cdn_frontdoor_route" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/afdEndpoints/afd-abcdefg/routes/application"
+    }
+  }
 }
 mock_provider "random" {}
 mock_provider "tls" {}
 mock_provider "cloudinit" {}
+
+override_resource {
+  target          = random_string.first_character
+  override_during = plan
+  values = {
+    result = "a"
+  }
+}
+
+override_resource {
+  target          = random_string.six_character
+  override_during = plan
+  values = {
+    result = "bcdefg"
+  }
+}
+
+override_resource {
+  target          = azurerm_private_link_service.ingress
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/privateLinkServices/test"
+  }
+}
 
 variables {
   resource_group_name  = "test-rg"
@@ -38,13 +97,13 @@ run "private_by_default" {
 
   assert {
     condition = (
-      azurerm_cdn_frontdoor_profile.main.sku_name == "Premium_AzureFrontDoor" &&
-      azurerm_cdn_frontdoor_firewall_policy.main.mode == "Detection" &&
-      azurerm_cdn_frontdoor_origin.main.certificate_name_check_enabled &&
-      azurerm_cdn_frontdoor_origin.main.host_name == var.application_hostname &&
-      azurerm_cdn_frontdoor_origin.main.origin_host_header == var.application_hostname &&
-      azurerm_cdn_frontdoor_origin.main.private_link[0].location == "southeastasia" &&
-      azurerm_cdn_frontdoor_origin_group.main.health_probe[0].protocol == "Https" &&
+      azurerm_cdn_frontdoor_profile.main[0].sku_name == "Premium_AzureFrontDoor" &&
+      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Detection" &&
+      azurerm_cdn_frontdoor_origin.main[0].certificate_name_check_enabled &&
+      azurerm_cdn_frontdoor_origin.main[0].host_name == var.application_hostname &&
+      azurerm_cdn_frontdoor_origin.main[0].origin_host_header == var.application_hostname &&
+      azurerm_cdn_frontdoor_origin.main[0].private_link[0].location == "southeastasia" &&
+      azurerm_cdn_frontdoor_origin_group.main[0].health_probe[0].protocol == "Https" &&
       length(azurerm_cdn_frontdoor_route.main) == 0
     )
     error_message = "Front Door must start in Detection mode, validate the application origin and defer the route."
@@ -59,7 +118,7 @@ run "private_link_region_override" {
   }
 
   assert {
-    condition     = azurerm_cdn_frontdoor_origin.main.private_link[0].location == "eastus"
+    condition     = azurerm_cdn_frontdoor_origin.main[0].private_link[0].location == "eastus"
     error_message = "The Private Link region must respect an explicit override."
   }
 }
@@ -73,7 +132,7 @@ run "detection_route" {
 
   assert {
     condition = (
-      azurerm_cdn_frontdoor_firewall_policy.main.mode == "Detection" &&
+      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Detection" &&
       length(azurerm_cdn_frontdoor_security_policy.main) == 1 &&
       azurerm_cdn_frontdoor_route.main[0].forwarding_protocol == "HttpsOnly"
     )
@@ -94,7 +153,7 @@ run "cutover" {
       azurerm_cdn_frontdoor_route.main[0].forwarding_protocol == "HttpsOnly" &&
       azurerm_cdn_frontdoor_route.main[0].https_redirect_enabled &&
       !azurerm_cdn_frontdoor_route.main[0].link_to_default_domain &&
-      azurerm_cdn_frontdoor_firewall_policy.main.mode == "Prevention" &&
+      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Prevention" &&
       length(azurerm_cdn_frontdoor_security_policy.main) == 1 &&
       length(azurerm_cdn_frontdoor_custom_domain_association.main) == 1
     )
@@ -116,5 +175,123 @@ run "legacy_migration" {
       one([for rule in azurerm_network_security_group.default.security_rule : rule if rule.name == "AllowHTTPsFromInternet"]).source_address_prefix == "Internet"
     )
     error_message = "The explicit migration flag must retain the legacy public web path."
+  }
+}
+
+run "frontdoor_requires_public_path_when_disabled" {
+  command = plan
+
+  variables {
+    enable_frontdoor = false
+  }
+
+  expect_failures = [var.enable_frontdoor]
+}
+
+run "legacy_frontdoor" {
+  command   = apply
+  state_key = "legacy_frontdoor"
+
+  module {
+    source = "./tests/fixtures/legacy-frontdoor"
+  }
+}
+
+run "migrate_frontdoor_addresses" {
+  command   = plan
+  state_key = "legacy_frontdoor"
+
+  variables {
+    frontdoor_route_enabled = true
+  }
+
+  assert {
+    condition = (
+      azurerm_cdn_frontdoor_profile.main[0].id == run.legacy_frontdoor.profile_id &&
+      azurerm_cdn_frontdoor_endpoint.main[0].id == run.legacy_frontdoor.endpoint_id &&
+      azurerm_cdn_frontdoor_origin_group.main[0].id == run.legacy_frontdoor.origin_group_id &&
+      azurerm_cdn_frontdoor_origin.main[0].id == run.legacy_frontdoor.origin_id &&
+      azurerm_cdn_frontdoor_custom_domain.main[0].id == run.legacy_frontdoor.custom_domain_id &&
+      azurerm_cdn_frontdoor_firewall_policy.main[0].id == run.legacy_frontdoor.firewall_policy_id &&
+      azurerm_cdn_frontdoor_security_policy.main[0].id == run.legacy_frontdoor.security_policy_id &&
+      azurerm_cdn_frontdoor_route.main[0].id == run.legacy_frontdoor.route_id &&
+      azurerm_cdn_frontdoor_custom_domain_association.main[0].id == run.legacy_frontdoor.association_id
+    )
+    error_message = "The default configuration must retain all existing unindexed Front Door resources."
+  }
+}
+
+run "remove_existing_frontdoor_profile" {
+  command   = plan
+  state_key = "legacy_frontdoor"
+
+  variables {
+    enable_frontdoor        = false
+    retain_public_web       = true
+    frontdoor_route_enabled = true
+  }
+
+  assert {
+    condition     = length(azurerm_cdn_frontdoor_profile.main) == 0 && length(azurerm_lb_rule.https) == 1
+    error_message = "Disabling an existing profile must retain the public HTTPS path."
+  }
+}
+
+run "direct_public_mode" {
+  command = plan
+
+  variables {
+    enable_frontdoor        = false
+    retain_public_web       = true
+    frontdoor_route_enabled = true
+    http_access_rules = [
+      { name = "Office", source_ip_ranges = ["192.0.2.0/24"] }
+    ]
+  }
+
+  assert {
+    condition = (
+      length(azurerm_cdn_frontdoor_profile.main) == 0 &&
+      length(azurerm_cdn_frontdoor_endpoint.main) == 0 &&
+      length(azurerm_cdn_frontdoor_origin_group.main) == 0 &&
+      length(azurerm_cdn_frontdoor_origin.main) == 0 &&
+      length(azurerm_cdn_frontdoor_custom_domain.main) == 0 &&
+      length(azurerm_cdn_frontdoor_firewall_policy.main) == 0 &&
+      length(azurerm_cdn_frontdoor_security_policy.main) == 0 &&
+      length(azurerm_cdn_frontdoor_route.main) == 0 &&
+      length(azurerm_cdn_frontdoor_custom_domain_association.main) == 0 &&
+      output.frontdoor_hostname == null &&
+      output.frontdoor_domain_validation_token == null &&
+      length(azurerm_lb_rule.http) == 1 &&
+      length(azurerm_lb_rule.https) == 1 &&
+      one([for rule in azurerm_network_security_group.default.security_rule : rule if rule.name == "Office"]).source_address_prefix == "192.0.2.0/24" &&
+      azurerm_linux_virtual_machine.main.size == var.size &&
+      azurerm_public_ip.main.allocation_method == "Static" &&
+      azurerm_private_link_service.ingress.location == var.location
+    )
+    error_message = "Direct mode must remove Front Door, retain the restricted public path, and preserve the VM, public IP, and Private Link Service."
+  }
+}
+
+run "recreate_frontdoor" {
+  command = plan
+
+  variables {
+    enable_frontdoor        = true
+    retain_public_web       = true
+    frontdoor_route_enabled = false
+  }
+
+  assert {
+    condition = (
+      length(azurerm_cdn_frontdoor_profile.main) == 1 &&
+      length(azurerm_cdn_frontdoor_endpoint.main) == 1 &&
+      length(azurerm_cdn_frontdoor_route.main) == 0 &&
+      length(azurerm_lb_rule.http) == 1 &&
+      length(azurerm_lb_rule.https) == 1 &&
+      azurerm_linux_virtual_machine.main.size == var.size &&
+      azurerm_public_ip.main.allocation_method == "Static"
+    )
+    error_message = "Recreation must retain the direct path and VM while deferring the Front Door route."
   }
 }
