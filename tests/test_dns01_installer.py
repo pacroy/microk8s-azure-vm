@@ -34,9 +34,7 @@ class InstallerTest(unittest.TestCase):
         self.installer = tmp / "installer"
         self.installer.write_text(script)
         mock = tmp / "microk8s"
-        mock.write_text(
-            textwrap.dedent(
-                """\
+        mock_script = """\
             #!/bin/sh
             printf '%s\\n' "$*" >> "$CALLS"
             if [ "$1" = kubectl ]; then
@@ -49,8 +47,7 @@ class InstallerTest(unittest.TestCase):
               exit 1
             fi
         """
-            )
-        )
+        mock.write_text(textwrap.dedent(mock_script))
         mock.chmod(0o755)
         self.calls = tmp / "calls"
         self.env = dict(
