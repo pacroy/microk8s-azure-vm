@@ -1,14 +1,12 @@
-#!/usr/bin/env python3
 """Exercise the cloud-init installer without a Kubernetes cluster."""
 
 import base64
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import textwrap
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_URL = "https://pacroy.github.io/helm-repo"
@@ -34,7 +32,8 @@ class InstallerTest(unittest.TestCase):
         self.installer = tmp / "installer"
         self.installer.write_text(script)
         mock = tmp / "microk8s"
-        mock.write_text(textwrap.dedent("""\
+        mock.write_text(
+            textwrap.dedent("""\
             #!/bin/sh
             printf '%s\\n' "$*" >> "$CALLS"
             if [ "$1" = kubectl ]; then
@@ -46,7 +45,8 @@ class InstallerTest(unittest.TestCase):
               echo "repository update failed" >&2
               exit 1
             fi
-        """))
+        """)
+        )
         mock.chmod(0o755)
         self.calls = tmp / "calls"
         self.env = dict(
@@ -61,7 +61,13 @@ class InstallerTest(unittest.TestCase):
         )
 
     def run_installer(self):
-        return subprocess.run(["sh", str(self.installer)], env=self.env, capture_output=True, text=True)
+        return subprocess.run(
+            ["sh", str(self.installer)],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     def test_repeated_runs_configure_isolated_repository_before_install(self):
         for _ in range(2):
@@ -80,7 +86,7 @@ class InstallerTest(unittest.TestCase):
                 "helm3 upgrade --install cluster-issuer pacroy/cluster-issuer",
                 calls[offset + 3],
             )
-            for call in calls[offset + 1:offset + 4]:
+            for call in calls[offset + 1 : offset + 4]:
                 self.assertIn(f"--repository-config {REPO_CONFIG}", call)
                 self.assertIn(f"--repository-cache {REPO_CACHE}", call)
 
