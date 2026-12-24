@@ -87,6 +87,12 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | retain_public_web | Temporary migration only; retains a direct public WAF bypass. |
     | http_access_rules | Optional named IP ranges for the temporary public web path. |
 
+    Existing Terraform Cloud workspaces must also set `application_hostname`
+    and `frontdoor_private_link_location` as Terraform variables before
+    planning this configuration, including VCS-triggered speculative plans.
+    Use the actual application hostname and a supported Private Link region;
+    verify any example values against your deployment before using them.
+
     *Note: See all variables in [variables.tf](variables.tf)*
 
 3. Add the following `Environment variables`:
