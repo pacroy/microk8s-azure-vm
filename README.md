@@ -43,7 +43,7 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 - [Azure CLI](https://docs.microsoft.com/en-us/cli/azure/install-azure-cli), [log in to Azure Cloud](https://docs.microsoft.com/en-us/cli/azure/authenticate-azure-cli) and [change to the subscription](https://docs.microsoft.com/en-us/cli/azure/manage-azure-subscriptions-azure-cli#change-the-active-subscription) you want to deploy to
 - [kubectl](https://kubernetes.io/docs/tasks/tools/#kubectl)
 - Clone this repository to your computer
-- An application hostname in an Azure DNS zone and an Azure region supported by [Front Door Private Link](https://learn.microsoft.com/en-us/azure/frontdoor/private-link).
+- An application hostname in an Azure DNS zone. When using Front Door, choose an Azure region supported by [Front Door Private Link](https://learn.microsoft.com/en-us/azure/frontdoor/private-link).
 
 **DNS-01 requires operator setup.** cert-manager is installed at bootstrap,
 but the ClusterIssuer is not installed until the operator creates the Azure
@@ -66,6 +66,9 @@ verified. Front Door Private Link requires a trusted, matching certificate.
 Before provisioning the VM, configure `dns01_azure` as described in
 [Front Door and private-origin cutover](#d-front-door-and-private-origin-cutover).
 Otherwise, cloud-init will not prepare the DNS-01 issuer installer.
+For a new deployment without Front Door, follow
+[Fresh installation with direct access](#fresh-installation-with-direct-access)
+before the first apply and continue there after connecting.
 
 There are 2 ways to execute your workspace:
 
@@ -466,6 +469,45 @@ They can still incur charges, as can retained diagnostic resources and
 traffic. Disabling Front Door removes its managed resources, not every
 Front Door-related or infrastructure charge; consult Azure pricing for the
 actual resources and usage.
+
+#### Fresh installation with direct access
+
+1. Before the first apply, set `application_hostname` to the public
+   application FQDN and configure `dns01_azure` and `email` as described at
+   the start of [section D](#d-front-door-and-private-origin-cutover). Grant
+   the DNS-01 identity access to the authoritative public Azure DNS zone.
+   The identity's secret is supplied later as a Kubernetes Secret, not a
+   Terraform variable. Ensure effective CAA policy permits Let's Encrypt.
+2. Set `enable_frontdoor=false` and `retain_public_web=true`. Configure
+   `http_access_rules` for all intended clients; an empty list exposes HTTP
+   and HTTPS to the Internet without WAF. For Terraform Cloud, set these as
+   Terraform variables and enter `http_access_rules` as HCL. For local
+   execution, include them in your `.tfvars` file or `terraform apply`
+   arguments, along with the required variables from section B:
+
+   ```hcl
+   enable_frontdoor  = false
+   retain_public_web = true
+   http_access_rules = [
+     { name = "Office", source_ip_ranges = ["192.0.2.0/24"] }
+   ]
+   ```
+
+   Replace the example range with your clients' networks. Review the plan,
+   apply, and complete [Configure and Connect](#c-configure-and-connect).
+3. Create the Azure DNS Secret and install the DNS-01 ClusterIssuer using
+   steps 4 and 5 of [section D](#d-front-door-and-private-origin-cutover).
+   Deploy BookStack and its required Secrets using step 6 there, and wait for
+   the ingress certificate to be Ready, trusted, and valid for the hostname.
+   These steps do not require Front Door domain validation or Private Link
+   approval. Preserve DNS-01 access for certificate renewal.
+4. Publish the application hostname as an Azure DNS A alias to the public IP
+   resource, or as an A record containing its static IP. Obtain the address
+   with `terraform output -json public_ip | jq -r '.ip_address'`. Preserve
+   any applicable CAA policy and remove a conflicting CNAME first. A regular
+   A record must be updated if the public IP changes. Verify external DNS,
+   HTTPS, HTTP-to-HTTPS redirect, `/status`, login and expected application
+   traffic from allowed clients, and confirm denied clients cannot connect.
 
 #### Switch from Front Door to direct access
 

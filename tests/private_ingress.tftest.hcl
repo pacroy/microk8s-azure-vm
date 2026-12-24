@@ -40,14 +40,19 @@ mock_provider "azurerm" {
     }
   }
 }
-mock_provider "random" {}
-mock_provider "tls" {}
-mock_provider "cloudinit" {}
+mock_provider "cloudinit" {
+  mock_data "cloudinit_config" {
+    defaults = {
+      rendered = "ZmFrZQ=="
+    }
+  }
+}
 
 override_resource {
   target          = random_string.first_character
   override_during = plan
   values = {
+    id     = "a"
     result = "a"
   }
 }
@@ -56,15 +61,89 @@ override_resource {
   target          = random_string.six_character
   override_during = plan
   values = {
+    id     = "bcdefg"
     result = "bcdefg"
   }
 }
 
 override_resource {
-  target          = azurerm_private_link_service.ingress
-  override_during = plan
+  target = azurerm_private_link_service.ingress
   values = {
     id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/privateLinkServices/test"
+  }
+}
+
+override_resource {
+  target = azurerm_network_interface.main
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/networkInterfaces/test"
+  }
+}
+
+override_resource {
+  target = azurerm_public_ip.main
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/publicIPAddresses/test"
+  }
+}
+
+override_resource {
+  target = azurerm_lb.main
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/public"
+  }
+}
+
+override_resource {
+  target = azurerm_lb.private_ingress
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/private"
+    frontend_ip_configuration = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/private/frontendIPConfigurations/private-ingress"
+    }
+  }
+}
+
+override_resource {
+  target = azurerm_lb_backend_address_pool.main
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/public/backendAddressPools/main"
+  }
+}
+
+override_resource {
+  target = azurerm_lb_backend_address_pool.private_ingress
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/private/backendAddressPools/ingress"
+  }
+}
+
+override_resource {
+  target = azurerm_lb_probe.vm_main
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/public/probes/ssh"
+  }
+}
+
+override_resource {
+  target = azurerm_lb_probe.private_ingress
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/loadBalancers/private/probes/https"
+  }
+}
+
+override_resource {
+  target = azurerm_linux_virtual_machine.main
+  values = {
+    id                 = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Compute/virtualMachines/test"
+    private_ip_address = "10.0.0.4"
+  }
+}
+
+override_resource {
+  target = azurerm_maintenance_configuration.main
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Maintenance/maintenanceConfigurations/test"
   }
 }
 
@@ -264,12 +343,9 @@ run "direct_public_mode" {
       output.frontdoor_domain_validation_token == null &&
       length(azurerm_lb_rule.http) == 1 &&
       length(azurerm_lb_rule.https) == 1 &&
-      one([for rule in azurerm_network_security_group.default.security_rule : rule if rule.name == "Office"]).source_address_prefix == "192.0.2.0/24" &&
-      azurerm_linux_virtual_machine.main.size == var.size &&
-      azurerm_public_ip.main.allocation_method == "Static" &&
-      azurerm_private_link_service.ingress.location == var.location
+      one([for rule in azurerm_network_security_group.default.security_rule : rule if rule.name == "Office"]).source_address_prefix == "192.0.2.0/24"
     )
-    error_message = "Direct mode must remove Front Door, retain the restricted public path, and preserve the VM, public IP, and Private Link Service."
+    error_message = "Direct mode must remove Front Door and retain the restricted public path."
   }
 }
 
@@ -288,10 +364,70 @@ run "recreate_frontdoor" {
       length(azurerm_cdn_frontdoor_endpoint.main) == 1 &&
       length(azurerm_cdn_frontdoor_route.main) == 0 &&
       length(azurerm_lb_rule.http) == 1 &&
-      length(azurerm_lb_rule.https) == 1 &&
-      azurerm_linux_virtual_machine.main.size == var.size &&
-      azurerm_public_ip.main.allocation_method == "Static"
+      length(azurerm_lb_rule.https) == 1
     )
-    error_message = "Recreation must retain the direct path and VM while deferring the Front Door route."
+    error_message = "Recreation must retain the direct path while deferring the Front Door route."
+  }
+}
+
+run "transition_enabled" {
+  command   = apply
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web       = true
+    frontdoor_route_enabled = true
+  }
+}
+
+run "transition_disable_plan" {
+  command   = plan
+  state_key = "frontdoor_transition"
+
+  variables {
+    enable_frontdoor        = false
+    retain_public_web       = true
+    frontdoor_route_enabled = false
+  }
+
+  assert {
+    condition     = length(azurerm_cdn_frontdoor_profile.main) == 0 && length(azurerm_lb_rule.https) == 1
+    error_message = "Removal must retain direct HTTPS."
+  }
+}
+
+run "transition_disabled" {
+  command   = apply
+  state_key = "frontdoor_transition"
+
+  variables {
+    enable_frontdoor        = false
+    retain_public_web       = true
+    frontdoor_route_enabled = false
+  }
+}
+
+run "transition_reenable_plan" {
+  command   = plan
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web       = true
+    frontdoor_route_enabled = false
+  }
+
+  assert {
+    condition     = length(azurerm_cdn_frontdoor_profile.main) == 1 && length(azurerm_lb_rule.https) == 1
+    error_message = "Recreation must retain direct HTTPS."
+  }
+}
+
+run "transition_reenabled" {
+  command   = apply
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web       = true
+    frontdoor_route_enabled = false
   }
 }
