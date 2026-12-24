@@ -124,7 +124,37 @@ variable "size" {
 }
 
 variable "enable_cert_manager" {
-  description = "Whether to install cert-manager and Let's Encrypt cluster issuer."
+  description = "Whether to install cert-manager and prepare the DNS-01 ClusterIssuer installer."
   type        = bool
   default     = true
+}
+
+variable "dns01_azure" {
+  description = "Azure DNS identifiers and an existing Kubernetes Secret reference for DNS-01. Never include a client secret value."
+  type = object({
+    subscription_id     = string
+    tenant_id           = string
+    client_id           = string
+    resource_group_name = string
+    hosted_zone_name    = string
+    secret_name         = string
+    secret_key          = string
+    environment         = optional(string)
+  })
+  default = null
+
+  validation {
+    condition = var.dns01_azure == null ? true : alltrue([
+      for value in [
+        var.dns01_azure.subscription_id,
+        var.dns01_azure.tenant_id,
+        var.dns01_azure.client_id,
+        var.dns01_azure.resource_group_name,
+        var.dns01_azure.hosted_zone_name,
+        var.dns01_azure.secret_name,
+        var.dns01_azure.secret_key
+      ] : try(length(trimspace(value)) > 0, false)
+    ]) && (var.dns01_azure.environment == null ? true : try(length(trimspace(var.dns01_azure.environment)) > 0, false))
+    error_message = "Azure DNS identifiers and Secret name/key must be non-empty; environment must be non-empty when supplied."
+  }
 }

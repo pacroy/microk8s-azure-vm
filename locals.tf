@@ -58,9 +58,12 @@ data "cloudinit_config" "init" {
       public_ip           = azurerm_public_ip.main.ip_address
       http_port           = local.http_port
       https_port          = local.https_port
-      email               = local.email
       ssh_vm_port         = local.ssh_vm_port
       enable_cert_manager = local.enable_cert_manager
+      dns01_configured    = var.dns01_azure != null
+      dns01_values        = local.dns01_values == null ? "" : base64encode(yamlencode(local.dns01_values))
+      dns01_secret_name   = var.dns01_azure == null ? "" : base64encode(var.dns01_azure.secret_name)
+      dns01_secret_key    = var.dns01_azure == null ? "" : base64encode(var.dns01_azure.secret_key)
     })
   }
 }
@@ -84,6 +87,26 @@ locals {
   enable_cert_manager           = var.enable_cert_manager
   vm_update_schedule_start_date = formatdate("YYYY-MM-DD", timestamp())
 
+  dns01_values = var.dns01_azure == null ? null : {
+    email = local.email
+    solver = {
+      type = "dns01"
+      dns01 = {
+        provider = "azureDNS"
+        azureDNS = merge({
+          subscriptionID    = var.dns01_azure.subscription_id
+          tenantID          = var.dns01_azure.tenant_id
+          clientID          = var.dns01_azure.client_id
+          resourceGroupName = var.dns01_azure.resource_group_name
+          hostedZoneName    = var.dns01_azure.hosted_zone_name
+          clientSecretSecretRef = {
+            name = var.dns01_azure.secret_name
+            key  = var.dns01_azure.secret_key
+          }
+        }, var.dns01_azure.environment == null ? {} : { environment = var.dns01_azure.environment })
+      }
+    }
+  }
 }
 
 module "naming" {

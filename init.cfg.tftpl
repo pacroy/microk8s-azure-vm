@@ -1,6 +1,29 @@
 #cloud-config
 package_update: true
 package_upgrade: true
+%{ if enable_cert_manager && dns01_configured ~}
+write_files:
+  - path: /etc/cluster-issuer/azure-dns-values.yaml
+    owner: root:root
+    permissions: '0600'
+    encoding: b64
+    content: ${dns01_values}
+  - path: /usr/local/sbin/install-dns01-issuer
+    owner: root:root
+    permissions: '0700'
+    content: |
+      #!/bin/sh
+      set -eu
+      PATH="/snap/bin:$PATH"
+      secret_name="$(printf '%s' '${dns01_secret_name}' | base64 -d)"
+      secret_key="$(printf '%s' '${dns01_secret_key}' | base64 -d)"
+      if ! microk8s kubectl -n cert-manager get secret "$secret_name" -o go-template='{{range $key, $value := .data}}{{printf "%s\n" $key}}{{end}}' | grep -Fx -- "$secret_key" >/dev/null; then
+        echo "Create the referenced cert-manager Secret and key before installing the issuer." >&2
+        exit 1
+      fi
+      microk8s helm3 repo update pacroy
+      microk8s helm3 upgrade --install cluster-issuer pacroy/cluster-issuer --namespace cert-manager --version 2.2.0 --reset-values --values /etc/cluster-issuer/azure-dns-values.yaml
+%{ endif ~}
 runcmd:
   - |
     echo "Configuring SSH port ${ssh_vm_port} ..."
@@ -44,8 +67,7 @@ runcmd:
     if [ "${enable_cert_manager}" = "true" ]; then
       echo "Installing cert-manager ..."
       microk8s helm3 install cert-manager jetstack/cert-manager --namespace cert-manager --create-namespace --set "crds.enabled=true" --version "~1.15.0"
-      echo "Installing Let's Encrypt cluster-issuer with email ${email} ..."
-      microk8s helm3 install cluster-issuer pacroy/cluster-issuer --namespace cert-manager --set "email=${email}"
+      echo "ClusterIssuer installation is deferred until the Azure DNS Secret is created; see the DNS-01 setup instructions."
     fi
   - |
     echo "Setting up automatic weekly reboot ..."

@@ -32,7 +32,7 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 - Use [Helm](https://helm.sh/) to install:
   - [NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/) (F5 NGINX)
   - [cert-manager](https://cert-manager.io/docs/)
-  - [Let's Encrypt](https://letsencrypt.org/) Production ACME [cluster-issuer](https://github.com/pacroy/cluster-issuer-helm)
+  - Preparation for the [Let's Encrypt](https://letsencrypt.org/) Production ACME [cluster-issuer](https://github.com/pacroy/cluster-issuer-helm) using Azure DNS-01
 - Configure unattended OS upgrades
 - Setup automatic weekly reboot on Sunday at 00:30 UTC
 
@@ -45,13 +45,11 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 - Clone this repository to your computer
 - An application hostname in an Azure DNS zone and an Azure region supported by [Front Door Private Link](https://learn.microsoft.com/en-us/azure/frontdoor/private-link).
 
-**DNS-01 integration is not yet available in this repository.** The installed
-cluster-issuer chart currently uses HTTP-01. Do not remove an existing public
-web path or rely on certificate renewal until the Azure DNS solver integration
-from [pacroy/cluster-issuer-helm#10](https://github.com/pacroy/cluster-issuer-helm/issues/10)
-is released and integrated here, and a valid ingress certificate is confirmed.
-Front Door Private Link requires certificate name validation and cannot use an
-untrusted or mismatched ingress certificate.
+**DNS-01 requires operator setup.** cert-manager is installed at bootstrap,
+but the ClusterIssuer is not installed until the operator creates the Azure
+DNS Secret and runs the installer below. Keep any existing public web path and
+working certificate renewal until DNS-01 and the ingress certificate are
+verified. Front Door Private Link requires a trusted, matching certificate.
 
 ## Usage
 
@@ -64,6 +62,10 @@ untrusted or mismatched ingress certificate.
 3. Name your workspace and click `Create workspace`.
 
 ### B. Execute Apply
+
+Before provisioning the VM, configure `dns01_azure` as described in
+[Front Door and private-origin cutover](#d-front-door-and-private-origin-cutover).
+Otherwise, cloud-init will not prepare the DNS-01 issuer installer.
 
 There are 2 ways to execute your workspace:
 
@@ -84,6 +86,7 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | suffix | Suffix of all resource names. |
     | application_hostname | Application hostname for Front Door and the origin certificate. |
     | frontdoor_private_link_location | Optional supported Front Door Private Link region. Defaults to `southeastasia`. |
+    | dns01_azure | Azure DNS identifiers and Kubernetes Secret reference for DNS-01; see the cutover instructions. |
     | retain_public_web | Temporary migration only; retains a direct public WAF bypass. |
     | http_access_rules | Optional named IP ranges for the temporary public web path. |
 
@@ -252,6 +255,32 @@ web path is disabled by default; for an existing deployment explicitly set
 `retain_public_web=true` before the first apply to avoid an immediate outage.
 While that option is enabled, direct requests bypass the WAF.
 
+Set `dns01_azure` before provisioning the VM, using the Azure DNS zone and
+service principal identifiers and the name and key of the Secret that you
+will create later. These identifiers and the Secret reference are stored in
+Terraform state and cloud-init; **never include the client secret value**:
+
+```hcl
+dns01_azure = {
+  subscription_id     = "00000000-0000-0000-0000-000000000001"
+  tenant_id           = "00000000-0000-0000-0000-000000000002"
+  client_id           = "00000000-0000-0000-0000-000000000003"
+  resource_group_name = "dns-resource-group"
+  hosted_zone_name    = "example.com"
+  secret_name         = "azuredns-config"
+  secret_key          = "client-secret"
+  # Optional: environment = "AzurePublicCloud"
+}
+```
+
+In Terraform Cloud enter the object as a Terraform variable with HCL enabled;
+locally set it in a `.tfvars` file. Replace the examples with the deployment's
+actual identifiers. The zone must be public and authoritative for the
+application hostname. Grant the service principal DNS Zone Contributor on that
+zone, or the equivalent least-privilege DNS record permissions. Set `email` to
+an address monitored for ACME notifications. With
+`dns01_azure` unset, no ClusterIssuer is installed or installer prepared.
+
 1. Apply with `frontdoor_route_enabled=false` and `waf_mode="Detection"`.
    Enable Azure Front Door WAF diagnostic logs to a suitable destination and
    apply appropriate retention and access controls before testing. The initial
@@ -263,14 +292,26 @@ While that option is enabled, direct requests bypass the WAF.
 3. Use `terraform output -raw frontdoor_domain_validation_token` to create the
    `_dnsauth` TXT record requested by Front Door and wait for domain validation.
    This record validates ownership; it is not the application's traffic record.
-4. Once the DNS-01 chart integration is released and integrated, follow its
-   provider-specific instructions to grant access to the Azure DNS zone and
-   securely create the referenced Secret in cert-manager's cluster-resource
-   namespace (normally `cert-manager`). Never put DNS credential values in
-   Terraform variables, state, or cloud-init. Request the ingress certificate
-   and confirm it is Ready, matches `application_hostname`, and is trusted.
-   cert-manager manages `_acme-challenge` TXT records for issuance and renewal;
-   this Terraform configuration does not manage those records.
+4. After cert-manager is installed, securely create the referenced Secret in
+   cert-manager's cluster-resource namespace (`cert-manager` by default), using
+   a protected file containing only the service principal's client secret:
+
+   ```sh
+   kubectl -n cert-manager create secret generic azuredns-config \
+     --from-file=client-secret=/secure/path/to/client-secret
+   ```
+
+   Replace the example Secret name and key to match `dns01_azure`. Do not put
+   the credential in Terraform variables, state, cloud-init, shell arguments,
+   or Helm values. Restrict access to the source file and Kubernetes Secret.
+   On the VM, run `sudo /usr/local/sbin/install-dns01-issuer`. This checks the
+   Secret and key, then installs or upgrades cluster-issuer chart `2.2.0`
+   using the prepared non-secret values. It switches an existing Helm release
+   to DNS-01 with reset values; verify renewal before removing the old path.
+   Wait for `kubectl wait --for=condition=Ready clusterissuer/letsencrypt-prod --timeout=120s`.
+   Request the ingress certificate and confirm it is Ready, matches
+   `application_hostname`, and is trusted. cert-manager manages the
+   `_acme-challenge` TXT records; Terraform does not manage them.
 5. Set `frontdoor_route_enabled=true` and apply. Wait for the managed edge
    certificate, private endpoint approval, and origin health. The origin uses
    HTTPS, certificate-name validation, and the application hostname as its Host
@@ -293,7 +334,11 @@ rollback, retain the previous DNS target and configuration, understand that
 re-enabling `retain_public_web` restores the WAF bypass, and review the plan
 before applying. Changing VM cloud-init
 custom data can replace the VM and disrupt workloads; review every plan and
-back up data before any migration.
+back up data before any migration. Existing VMs do not rerun cloud-init after a
+configuration update. To avoid replacing one, follow the
+[chart's Azure DNS instructions](https://github.com/pacroy/cluster-issuer-helm/blob/v2.2.0/README.md#azure-dns-setup)
+to create the Secret and upgrade the chart manually with non-secret values;
+do not assume the installer or values file exists on an old VM.
 
 ## Troubleshooting
 
