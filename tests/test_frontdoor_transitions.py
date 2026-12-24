@@ -12,6 +12,7 @@ class FrontDoorTransitionTest(unittest.TestCase):
     """Inspect plans, not just resource attributes, for replacement."""
 
     def test_removal_and_recreation_preserve_core_resources(self):
+        """Check that the planned transitions keep core resources unchanged."""
         result = subprocess.run(
             [
                 "terraform",
