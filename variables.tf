@@ -49,8 +49,9 @@ variable "application_hostname" {
 }
 
 variable "frontdoor_private_link_location" {
-  description = "Azure region supported by Front Door Private Link, preferably near the origin."
+  description = "Azure region supported by Front Door Private Link, preferably near the origin. Defaults to southeastasia."
   type        = string
+  default     = "southeastasia"
 
   validation {
     condition     = length(trimspace(var.frontdoor_private_link_location)) > 0

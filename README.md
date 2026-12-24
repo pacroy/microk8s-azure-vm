@@ -83,15 +83,15 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | resource_group_name | Resource group name to provision all resources. |
     | suffix | Suffix of all resource names. |
     | application_hostname | Application hostname for Front Door and the origin certificate. |
-    | frontdoor_private_link_location | Supported Front Door Private Link region. |
+    | frontdoor_private_link_location | Optional supported Front Door Private Link region. Defaults to `southeastasia`. |
     | retain_public_web | Temporary migration only; retains a direct public WAF bypass. |
     | http_access_rules | Optional named IP ranges for the temporary public web path. |
 
-    Existing Terraform Cloud workspaces must also set `application_hostname`
-    and `frontdoor_private_link_location` as Terraform variables before
-    planning this configuration, including VCS-triggered speculative plans.
-    Use the actual application hostname and a supported Private Link region;
-    verify any example values against your deployment before using them.
+    Existing Terraform Cloud workspaces must set `application_hostname` as a
+    Terraform variable before planning this configuration, including
+    VCS-triggered speculative plans. Use the actual application hostname.
+    Override `frontdoor_private_link_location` if another supported region is
+    appropriate for your origin.
 
     *Note: See all variables in [variables.tf](variables.tf)*
 
@@ -163,15 +163,18 @@ Use this method if you use your personal credential to log in Azure.
 7. Apply.
 
     ```sh
-    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com" -var frontdoor_private_link_location="eastus"
+    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com"
     ```
+
+    To use a different supported region, add
+    `-var frontdoor_private_link_location="eastus"`.
 
     For an existing deployment, set `retain_public_web=true` on the first apply
     to preserve the legacy path while preparing the private origin. To restrict
     that temporary path to specific IP ranges:
 
     ```sh
-    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com" -var frontdoor_private_link_location="eastus" -var retain_public_web=true -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
+    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com" -var retain_public_web=true -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
     ```
 
     `source_ip_ranges` accepts IP addresses or CIDR ranges. A single entry can also be an Azure service tag. Rules are assigned priorities 200, 210, and so on in list order. If `retain_public_web` is true and no rules are set, HTTP and HTTPS are accessible from the Internet without WAF inspection.

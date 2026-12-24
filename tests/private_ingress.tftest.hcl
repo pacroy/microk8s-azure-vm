@@ -10,11 +10,10 @@ mock_provider "tls" {}
 mock_provider "cloudinit" {}
 
 variables {
-  resource_group_name             = "test-rg"
-  location                        = "eastus"
-  suffix                          = "test"
-  application_hostname            = "bookstack.example.com"
-  frontdoor_private_link_location = "eastus"
+  resource_group_name  = "test-rg"
+  location             = "eastus"
+  suffix               = "test"
+  application_hostname = "bookstack.example.com"
 }
 
 run "private_by_default" {
@@ -42,10 +41,24 @@ run "private_by_default" {
       azurerm_cdn_frontdoor_origin.main.certificate_name_check_enabled &&
       azurerm_cdn_frontdoor_origin.main.host_name == var.application_hostname &&
       azurerm_cdn_frontdoor_origin.main.origin_host_header == var.application_hostname &&
+      azurerm_cdn_frontdoor_origin.main.private_link[0].location == "southeastasia" &&
       azurerm_cdn_frontdoor_origin_group.main.health_probe[0].protocol == "Https" &&
       length(azurerm_cdn_frontdoor_route.main) == 0
     )
     error_message = "Front Door must start in Detection mode, validate the application origin and defer the route."
+  }
+}
+
+run "private_link_region_override" {
+  command = plan
+
+  variables {
+    frontdoor_private_link_location = "eastus"
+  }
+
+  assert {
+    condition     = azurerm_cdn_frontdoor_origin.main.private_link[0].location == "eastus"
+    error_message = "The Private Link region must respect an explicit override."
   }
 }
 
