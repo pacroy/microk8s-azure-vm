@@ -292,14 +292,17 @@ Azure cloud. Set `email` to an address monitored for ACME notifications. With
 `dns01_azure` unset, no ClusterIssuer is installed or installer prepared.
 
 BookStack and its database are application workloads; this Terraform project
-does not install them. Deploy BookStack using your selected chart/image and
-create the application Secret and matching values it requires. For the
-LinuxServer image, its documented settings include `APP_URL`, `APP_KEY`,
-`DB_HOST`, `DB_USERNAME`, `DB_PASSWORD`, and `DB_DATABASE`; follow the chart's
-Secret references and values format, and keep `APP_KEY` stable across
-restarts. See the [BookStack installation guide](https://www.bookstackapp.com/docs/admin/installation/)
-and [LinuxServer BookStack image documentation](https://docs.linuxserver.io/images/docker-bookstack/).
-Keep the BookStack Secret separate from the Azure DNS Secret.
+does not install them. The
+[pacroy/bookstack-helm required-Secrets instructions](https://github.com/pacroy/bookstack-helm#required-secrets)
+describe the existing Secrets and keys: `bookstack-app` with `app-key`, and
+`bookstack-db` with `password` and `root-password`, created in the release
+namespace before installing. Keep the application key stable for existing
+encrypted data. Follow the chart's [install values](https://github.com/pacroy/bookstack-helm#install)
+and [configuration reference](https://github.com/pacroy/bookstack-helm#configuration);
+set `appHost` to `application_hostname`, and for DNS-01 use
+`ingress.clusterIssuer: letsencrypt-prod` and
+`ingress.http01EditInPlace: false`. Never put Secret contents in Helm values.
+These BookStack Secrets are separate from the `azuredns-config` Secret.
 
 Before cutover, inspect public CAA policy for the application hostname, its
 parent zone, and the target if the hostname is a CNAME. Front Door managed
@@ -307,13 +310,29 @@ TLS needs DigiCert, while the origin certificate needs Let's Encrypt. Where
 CAA restricts issuance, the effective policy must authorize both
 `0 issue "digicert.com"` and `0 issue "letsencrypt.org"`; preserve any other
 issuers you rely on. A CAA record at a name overrides the inherited parent
-policy. A CNAME owner cannot also have a CAA record set; for a CNAME hostname,
-check the effective policy inherited from its parent and the alias target, and
-publish the needed issuers where your DNS provider supports them. At an apex
-using an Azure DNS alias A record, CAA is a separate record set and can
-coexist with the alias. If no CAA policy applies, no CAA record is required.
-Verify public DNS after changes and wait out the published TTL before retrying
-certificate provisioning or changing application traffic.
+policy. A CNAME owner cannot also have a CAA record set. For a hostname that
+already has a same-name CAA record, such as `wiki-test`, use an Azure DNS A
+alias to the Front Door endpoint instead of replacing that record with a
+CNAME. Microsoft Learn separately documents A/AAAA/CNAME alias record sets,
+Front Door endpoints as supported targets, and an A alias at a non-apex name.
+Together, these support an Azure DNS A alias at a subdomain targeting a Front
+Door endpoint. An A alias is not a CNAME, so the CAA record set can remain at
+the same name. See [Azure DNS alias records](https://learn.microsoft.com/en-us/azure/dns/dns-alias)
+and the [non-apex A-alias tutorial](https://learn.microsoft.com/en-us/azure/dns/tutorial-alias-rr).
+If the DNS zone and Front Door endpoint are in different subscriptions,
+register the `Microsoft.Network` resource provider in both subscriptions and
+ensure the operator can manage the zone and select the target endpoint. The
+cited documentation does not establish cross-tenant support.
+
+If you cannot use an A alias, a subdomain CNAME requires removing or moving
+the same-name CAA record. Before changing it, assess the CAA policy inherited
+from the parent and any policy followed at the CNAME target; changing a parent
+record can affect other names below it. Do not remove or relax CAA without
+ensuring the effective policy still authorizes every required issuer. At an
+apex, Azure DNS alias A records also coexist with a separate CAA record set.
+If no CAA policy applies, no CAA record is required. Verify public DNS after
+changes and wait out the published TTL before retrying certificate
+provisioning or changing application traffic.
 
 1. Configure Terraform with `frontdoor_route_enabled=false`,
    `frontdoor_health_probe_path="/status"` for BookStack, and
@@ -356,14 +375,17 @@ certificate provisioning or changing application traffic.
    an existing Helm release to DNS-01 with reset values; verify renewal before
    removing the old path. Wait for
    `kubectl wait --for=condition=Ready clusterissuer/letsencrypt-prod --timeout=120s`.
-6. Deploy or update BookStack only after the ClusterIssuer is Ready. Configure
-   its ingress for `application_hostname`, HTTPS, and the
-   `letsencrypt-prod` ClusterIssuer; supply the application Secret and values
-   required by the chart/image you chose. Wait for the ingress certificate to
-   become Ready, confirm it covers `application_hostname` and is trusted, and
-   verify BookStack is healthy. BookStack's unauthenticated `/status` endpoint
-   returns HTTP 200 when its database, cache, and session checks pass; a failed
-   check returns HTTP 500. See the [BookStack status route](https://github.com/BookStackApp/BookStack/blob/release/routes/web.php).
+6. Deploy or update BookStack only after the ClusterIssuer is Ready. Create
+   the chart's required application and database Secrets and apply its values
+   as described in the linked [Secret](https://github.com/pacroy/bookstack-helm#required-secrets)
+   and [install](https://github.com/pacroy/bookstack-helm#install) instructions.
+   Set `appHost` to `application_hostname`, use
+   `ingress.clusterIssuer: letsencrypt-prod`, and set
+   `ingress.http01EditInPlace: false` for DNS-01. Wait for the ingress
+   certificate to become Ready, confirm it covers `application_hostname` and
+   is trusted, and verify BookStack is healthy. BookStack's unauthenticated
+   `/status` endpoint returns HTTP 200 when its database, cache, and session
+   checks pass; a failed check returns HTTP 500. See the [BookStack status route](https://github.com/BookStackApp/BookStack/blob/release/routes/web.php).
 7. Set `frontdoor_route_enabled=true` and apply only after the origin
    certificate and application are ready. Wait for the Front Door managed
    certificate, private endpoint approval, and healthy origin. Front Door
@@ -387,10 +409,15 @@ certificate provisioning or changing application traffic.
    Replace the example hostname. Confirm the first request returns healthy
    status with a valid HTTPS certificate and the second redirects to HTTPS.
    Also exercise BookStack login and expected application traffic.
-9. Change the application traffic record to Front Door. For a subdomain, use a
-   CNAME to `terraform output -raw frontdoor_hostname`. For an apex hostname in
-   Azure DNS, use an alias A record targeting the Front Door endpoint; do not
-   pin a Front Door IP address. See [Azure Front Door apex-domain guidance](https://learn.microsoft.com/en-us/azure/frontdoor/apex-domain).
+9. Change the application traffic record to Front Door. For a subdomain
+   without same-name CAA, use a CNAME to
+   `terraform output -raw frontdoor_hostname`. If same-name CAA must remain and
+   Azure DNS hosts the zone, use the non-apex A-alias option described above.
+   For an apex hostname in Azure DNS, use an alias A record targeting the
+   Front Door endpoint. Do not pin a Front Door IP address. Microsoft also
+   documents [Front Door apex-domain setup](https://learn.microsoft.com/en-us/azure/frontdoor/apex-domain).
+   These are documented DNS options, not a verification of this deployment's
+   alias record or cutover.
    Keep the `_dnsauth` validation record and `_acme-challenge` records
    separate. Check public DNS from outside the VM and allow for the old record
    TTL to expire. Re-test HTTPS, redirect, `/status`, login, and expected app
