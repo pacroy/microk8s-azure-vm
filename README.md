@@ -10,15 +10,17 @@ The following resources will be created:
 
 - A virtual network with one `default` subnet associated with a network security group that allow:
   - Incoming SSH (randomized VM port) and kubectl (port 16443) traffic from AzureCloud
-  - Incoming HTTP and HTTPS traffic to randomized NodePorts of the NGINX ingress controller from the Internet by default, or from configured IP ranges
+  - Incoming HTTPS traffic to the NGINX ingress NodePort from the Private Link Service NAT subnet and Azure load-balancer probes
+  - No other inbound traffic to the ingress NodePorts, unless the temporary migration option is enabled
 - A Linux virtual machine (Ubuntu 24.04 LTS) deployed in the `default` subnet.
 - A public IP for the public load balancer.
 - A public load balancer that will route:
   - Incoming SSH traffics from a random port (20000-24999) to VM random SSH port (10001-16442).
   - Incoming kubectl traffics from a random port (25000-29999) to VM port 16443.
-  - Incoming HTTP traffics to a random port (30000-31999) on the VM.
-  - Incoming HTTPS traffics to a random port (32000-32767) on the VM.
+  - HTTP and HTTPS traffic only while the temporary public-web migration option is enabled.
   - Outbound traffics from the VM to the Internet via the public IP
+- An internal Standard Load Balancer and Private Link Service for HTTPS to the ingress NodePort.
+- Azure Front Door Premium with a custom domain and WAF. The WAF starts in Detection mode and does not block requests until switched to Prevention mode.
 
 The Linux virtual machine will also be initialized using [cloud-init](https://cloudinit.readthedocs.io/en/latest/) configuration that perform the following:
 
@@ -30,7 +32,7 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 - Use [Helm](https://helm.sh/) to install:
   - [NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/) (F5 NGINX)
   - [cert-manager](https://cert-manager.io/docs/)
-  - [Let's Encrypt](https://letsencrypt.org/) Production ACME [cluster-issuer](https://github.com/pacroy/cluster-issuer-helm)
+  - Preparation for the [Let's Encrypt](https://letsencrypt.org/) Production ACME [cluster-issuer](https://github.com/pacroy/cluster-issuer-helm) using Azure DNS-01
 - Configure unattended OS upgrades
 - Setup automatic weekly reboot on Sunday at 00:30 UTC
 
@@ -41,6 +43,13 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 - [Azure CLI](https://docs.microsoft.com/en-us/cli/azure/install-azure-cli), [log in to Azure Cloud](https://docs.microsoft.com/en-us/cli/azure/authenticate-azure-cli) and [change to the subscription](https://docs.microsoft.com/en-us/cli/azure/manage-azure-subscriptions-azure-cli#change-the-active-subscription) you want to deploy to
 - [kubectl](https://kubernetes.io/docs/tasks/tools/#kubectl)
 - Clone this repository to your computer
+- An application hostname in an Azure DNS zone and an Azure region supported by [Front Door Private Link](https://learn.microsoft.com/en-us/azure/frontdoor/private-link).
+
+**DNS-01 requires operator setup.** cert-manager is installed at bootstrap,
+but the ClusterIssuer is not installed until the operator creates the Azure
+DNS Secret and runs the installer below. Keep any existing public web path and
+working certificate renewal until DNS-01 and the ingress certificate are
+verified. Front Door Private Link requires a trusted, matching certificate.
 
 ## Usage
 
@@ -53,6 +62,10 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 3. Name your workspace and click `Create workspace`.
 
 ### B. Execute Apply
+
+Before provisioning the VM, configure `dns01_azure` as described in
+[Front Door and private-origin cutover](#d-front-door-and-private-origin-cutover).
+Otherwise, cloud-init will not prepare the DNS-01 issuer installer.
 
 There are 2 ways to execute your workspace:
 
@@ -67,11 +80,21 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
 
 2. Add the following `Terraform variables`:
 
-    | Variable            | Description                                                         |
-    | ------------------- | ------------------------------------------------------------------- |
-    | resource_group_name | Resource group name to provision all resources.                     |
-    | suffix              | Suffix of all resource names.                                       |
-    | http_access_rules   | Optional named IP ranges allowed to access HTTP and HTTPS.          |
+    | Variable | Description |
+    | --- | --- |
+    | resource_group_name | Resource group name to provision all resources. |
+    | suffix | Suffix of all resource names. |
+    | application_hostname | Application hostname for Front Door and the origin certificate. |
+    | frontdoor_private_link_location | Optional supported Front Door Private Link region. Defaults to `southeastasia`. |
+    | dns01_azure | Azure DNS identifiers and Kubernetes Secret reference for DNS-01; see the cutover instructions. |
+    | retain_public_web | Temporary migration only; retains a direct public WAF bypass. |
+    | http_access_rules | Optional named IP ranges for the temporary public web path. |
+
+    Existing Terraform Cloud workspaces must set `application_hostname` as a
+    Terraform variable before planning this configuration, including
+    VCS-triggered speculative plans. Use the actual application hostname.
+    Override `frontdoor_private_link_location` if another supported region is
+    appropriate for your origin.
 
     *Note: See all variables in [variables.tf](variables.tf)*
 
@@ -143,16 +166,21 @@ Use this method if you use your personal credential to log in Azure.
 7. Apply.
 
     ```sh
-    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix"
+    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com"
     ```
 
-    To restrict HTTP and HTTPS access to specific IP ranges, add `-var http_access_rules` like this:
+    To use a different supported region, add
+    `-var frontdoor_private_link_location="eastus"`.
+
+    For an existing deployment, set `retain_public_web=true` on the first apply
+    to preserve the legacy path while preparing the private origin. To restrict
+    that temporary path to specific IP ranges:
 
     ```sh
-    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
+    terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com" -var retain_public_web=true -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
     ```
 
-    `source_ip_ranges` accepts IP addresses or CIDR ranges. A single entry can also be an Azure service tag, for example `["AzureFrontDoor.Backend"]`. Rules are assigned priorities 200, 210, and so on in list order. With no rules, HTTP and HTTPS are accessible from the Internet.
+    `source_ip_ranges` accepts IP addresses or CIDR ranges. A single entry can also be an Azure service tag. Rules are assigned priorities 200, 210, and so on in list order. If `retain_public_web` is true and no rules are set, HTTP and HTTPS are accessible from the Internet without WAF inspection.
 
 ### C. Configure and Connect
 
@@ -218,13 +246,99 @@ Run SSH, SCP, and kubectl from a host in AzureCloud; other Internet sources cann
 
     You should see the only node of your MicroK8s cluster and it is now ready for your use.
 
-8. You can get your server ingress public IP address using this command:
+8. Complete the Front Door and certificate cutover below. Do not point the application hostname at the VM's public IP.
 
-    ```sh
-    echo "IP: $(terraform output -json public_ip | jq -r ".ip_address")"
-    ```
+### D. Front Door and private-origin cutover
 
-9. Configure your DNS record to point to the IP address accordingly.
+The WAF and private-origin infrastructure is provisioned in stages. The public
+web path is disabled by default; for an existing deployment explicitly set
+`retain_public_web=true` before the first apply to avoid an immediate outage.
+While that option is enabled, direct requests bypass the WAF.
+
+Set `dns01_azure` before provisioning the VM, using the Azure DNS zone and
+service principal identifiers and the name and key of the Secret that you
+will create later. These identifiers and the Secret reference are stored in
+Terraform state and cloud-init; **never include the client secret value**:
+
+```hcl
+dns01_azure = {
+  subscription_id     = "00000000-0000-0000-0000-000000000001"
+  tenant_id           = "00000000-0000-0000-0000-000000000002"
+  client_id           = "00000000-0000-0000-0000-000000000003"
+  resource_group_name = "dns-resource-group"
+  hosted_zone_name    = "example.com"
+  secret_name         = "azuredns-config"
+  secret_key          = "client-secret"
+  # Optional: environment = "AzurePublicCloud"
+}
+```
+
+In Terraform Cloud enter the object as a Terraform variable with HCL enabled;
+locally set it in a `.tfvars` file. Replace the examples with the deployment's
+actual identifiers. The zone must be public and authoritative for the
+application hostname. Grant the service principal DNS Zone Contributor on that
+zone, or the equivalent least-privilege DNS record permissions. Set `email` to
+an address monitored for ACME notifications. With
+`dns01_azure` unset, no ClusterIssuer is installed or installer prepared.
+
+1. Apply with `frontdoor_route_enabled=false` and `waf_mode="Detection"`.
+   Enable Azure Front Door WAF diagnostic logs to a suitable destination and
+   apply appropriate retention and access controls before testing. The initial
+   WAF policy uses Microsoft Default Rule Set 2.1.
+2. Approve the pending Front Door private endpoint connection in the Private
+   Link Service shown by `terraform output -raw private_link_service_id`.
+   Reserve the dedicated Private Link NAT subnet for this service; do not
+   place other workloads in it.
+3. Use `terraform output -raw frontdoor_domain_validation_token` to create the
+   `_dnsauth` TXT record requested by Front Door and wait for domain validation.
+   This record validates ownership; it is not the application's traffic record.
+4. After cert-manager is installed, securely create the referenced Secret in
+   cert-manager's cluster-resource namespace (`cert-manager` by default), using
+   a protected file containing only the service principal's client secret:
+
+   ```sh
+   kubectl -n cert-manager create secret generic azuredns-config \
+     --from-file=client-secret=/secure/path/to/client-secret
+   ```
+
+   Replace the example Secret name and key to match `dns01_azure`. Do not put
+   the credential in Terraform variables, state, cloud-init, shell arguments,
+   or Helm values. Restrict access to the source file and Kubernetes Secret.
+   On the VM, run `sudo /usr/local/sbin/install-dns01-issuer`. This checks the
+   Secret and key, then installs or upgrades cluster-issuer chart `2.2.0`
+   using the prepared non-secret values. It switches an existing Helm release
+   to DNS-01 with reset values; verify renewal before removing the old path.
+   Wait for `kubectl wait --for=condition=Ready clusterissuer/letsencrypt-prod --timeout=120s`.
+   Request the ingress certificate and confirm it is Ready, matches
+   `application_hostname`, and is trusted. cert-manager manages the
+   `_acme-challenge` TXT records; Terraform does not manage them.
+5. Set `frontdoor_route_enabled=true` and apply. Wait for the managed edge
+   certificate, private endpoint approval, and origin health. The origin uses
+   HTTPS, certificate-name validation, and the application hostname as its Host
+   header. Configure `frontdoor_health_probe_path` to an unauthenticated path
+   returning HTTP 200 on an HTTPS GET.
+6. Point the application DNS CNAME, or an appropriate apex alias, to
+   `terraform output -raw frontdoor_hostname`. This traffic record is separate
+   from the `_dnsauth` and `_acme-challenge` TXT records. Verify HTTPS and the
+   HTTP-to-HTTPS redirect through Front Door, then set `retain_public_web=false`
+   and apply. Verify direct requests to the public IP on ports 80 and 443 fail,
+   while SSH, kubectl, and VM outbound access still work.
+7. Exercise expected BookStack traffic, review the WAF diagnostic logs, and
+   tune false positives in the Terraform-managed policy. Detection mode only
+   logs matches; it does not block them. After validation, set
+   `waf_mode="Prevention"` and apply, then repeat the application checks.
+
+The operator manages the application and Front Door validation records;
+cert-manager manages the DNS-01 challenge records outside Terraform. For
+rollback, retain the previous DNS target and configuration, understand that
+re-enabling `retain_public_web` restores the WAF bypass, and review the plan
+before applying. Changing VM cloud-init
+custom data can replace the VM and disrupt workloads; review every plan and
+back up data before any migration. Existing VMs do not rerun cloud-init after a
+configuration update. To avoid replacing one, follow the
+[chart's Azure DNS instructions](https://github.com/pacroy/cluster-issuer-helm/blob/v2.2.0/README.md#azure-dns-setup)
+to create the Secret and upgrade the chart manually with non-secret values;
+do not assume the installer or values file exists on an old VM.
 
 ## Troubleshooting
 
@@ -310,7 +424,9 @@ SSH into the VM and execute the command below.
 ### NSG inbound rules
 
 The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud.
-Configure `http_access_rules` to restrict public HTTP/HTTPS access; otherwise it remains open to the Internet. Azure's default `AllowVnetInBound` rule still allows traffic from the virtual network and connected networks, so these settings do not restrict private access.
+The ingress NodePorts now deny other inbound sources, including the default
+virtual-network allowance. `http_access_rules` is used only when the temporary
+`retain_public_web` migration option is enabled.
 
 For an existing deployment, run the following `terraform destroy` command using the previous configuration, then switch to this version before running `terraform apply`. This removes the old priority-100 rule.
 

@@ -63,3 +63,15 @@ output "email" {
 output "location" {
   value = local.location
 }
+
+output "frontdoor_hostname" {
+  value = azurerm_cdn_frontdoor_endpoint.main.host_name
+}
+
+output "frontdoor_domain_validation_token" {
+  value = azurerm_cdn_frontdoor_custom_domain.main.validation_token
+}
+
+output "private_link_service_id" {
+  value = azurerm_private_link_service.ingress.id
+}

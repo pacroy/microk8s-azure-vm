@@ -15,8 +15,32 @@ resource "azurerm_network_security_group" "default" {
     destination_port_ranges    = [local.ssh_vm_port, "16443"]
   }
 
+  security_rule {
+    name                       = "AllowPrivateLinkIngress"
+    priority                   = 110
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = cidrsubnet(local.address_space, 8, 1)
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_ranges    = [local.https_port]
+  }
+
+  security_rule {
+    name                       = "AllowIngressHealthProbe"
+    priority                   = 120
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = "AzureLoadBalancer"
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_ranges    = [local.https_port]
+  }
+
   dynamic "security_rule" {
-    for_each = length(var.http_access_rules) == 0 ? [{
+    for_each = !var.retain_public_web ? [] : length(var.http_access_rules) == 0 ? [{
       name = "AllowHTTPsFromInternet", source_ip_ranges = ["Internet"]
     }] : var.http_access_rules
 
@@ -32,6 +56,18 @@ resource "azurerm_network_security_group" "default" {
       destination_address_prefix = "*"
       destination_port_ranges    = [local.http_port, local.https_port]
     }
+  }
+
+  security_rule {
+    name                       = "DenyOtherWebIngress"
+    priority                   = 4095
+    direction                  = "Inbound"
+    access                     = "Deny"
+    protocol                   = "Tcp"
+    source_address_prefix      = "*"
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_ranges    = [local.http_port, local.https_port]
   }
 }
 
@@ -63,6 +99,12 @@ resource "azurerm_virtual_network" "main" {
     address_prefixes = [cidrsubnet(local.address_space, 8, 0)]
     security_group   = azurerm_network_security_group.default.id
   }
+
+  subnet {
+    name                                          = "private-link-nat"
+    address_prefixes                              = [cidrsubnet(local.address_space, 8, 1)]
+    private_link_service_network_policies_enabled = false
+  }
 }
 
 resource "azurerm_network_interface" "main" {
@@ -73,9 +115,9 @@ resource "azurerm_network_interface" "main" {
 
   ip_configuration {
     name                          = "ipconfig1"
-    subnet_id                     = one(azurerm_virtual_network.main.subnet).id
+    subnet_id                     = "${azurerm_virtual_network.main.id}/subnets/default"
     private_ip_address_allocation = "Static"
-    private_ip_address            = cidrhost(one(azurerm_virtual_network.main.subnet).address_prefixes[0], 4)
+    private_ip_address            = cidrhost(cidrsubnet(local.address_space, 8, 0), 4)
   }
 }
 
