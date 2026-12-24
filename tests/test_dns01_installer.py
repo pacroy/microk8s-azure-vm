@@ -2,6 +2,7 @@
 
 import base64
 import os
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -15,10 +16,11 @@ REPO_CACHE = "/var/snap/microk8s/common/cluster-issuer-helm/cache"
 
 
 class InstallerTest(unittest.TestCase):
+    """Verify repository initialization and fail-fast installer behavior."""
+
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        tmp = Path(self.tmp.name)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
         template = (ROOT / "init.cfg.tftpl").read_text()
         script = template.split("    content: |\n", 1)[1].split("%{ endif ~}", 1)[0]
         script = textwrap.dedent(script)
@@ -33,7 +35,8 @@ class InstallerTest(unittest.TestCase):
         self.installer.write_text(script)
         mock = tmp / "microk8s"
         mock.write_text(
-            textwrap.dedent("""\
+            textwrap.dedent(
+                """\
             #!/bin/sh
             printf '%s\\n' "$*" >> "$CALLS"
             if [ "$1" = kubectl ]; then
@@ -45,7 +48,8 @@ class InstallerTest(unittest.TestCase):
               echo "repository update failed" >&2
               exit 1
             fi
-        """)
+        """
+            )
         )
         mock.chmod(0o755)
         self.calls = tmp / "calls"
@@ -61,6 +65,7 @@ class InstallerTest(unittest.TestCase):
         )
 
     def run_installer(self):
+        """Execute the installer with the stubbed MicroK8s command."""
         return subprocess.run(
             ["sh", str(self.installer)],
             env=self.env,
@@ -70,6 +75,7 @@ class InstallerTest(unittest.TestCase):
         )
 
     def test_repeated_runs_configure_isolated_repository_before_install(self):
+        """Initialize the same isolated repository before every installation."""
         for _ in range(2):
             result = self.run_installer()
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -91,12 +97,14 @@ class InstallerTest(unittest.TestCase):
                 self.assertIn(f"--repository-cache {REPO_CACHE}", call)
 
     def test_missing_secret_key_stops_before_repository_changes(self):
+        """Leave Helm untouched when the required Secret key is absent."""
         self.env["SECRET_KEY"] = "wrong-key"
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
 
     def test_repository_failure_stops_install(self):
+        """Propagate repository registration errors without installing."""
         self.env["FAIL_ADD"] = "yes"
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
@@ -104,6 +112,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(len(self.calls.read_text().splitlines()), 2)
 
     def test_update_failure_stops_install(self):
+        """Propagate index refresh errors without installing."""
         self.env["FAIL_UPDATE"] = "yes"
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
