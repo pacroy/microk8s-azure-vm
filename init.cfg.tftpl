@@ -14,15 +14,19 @@ write_files:
     content: |
       #!/bin/sh
       set -eu
+      umask 077
       PATH="/snap/bin:$PATH"
+      repo_config=/var/snap/microk8s/common/cluster-issuer-helm/repositories.yaml
+      repo_cache=/var/snap/microk8s/common/cluster-issuer-helm/cache
       secret_name="$(printf '%s' '${dns01_secret_name}' | base64 -d)"
       secret_key="$(printf '%s' '${dns01_secret_key}' | base64 -d)"
       if ! microk8s kubectl -n cert-manager get secret "$secret_name" -o go-template='{{range $key, $value := .data}}{{printf "%s\n" $key}}{{end}}' | grep -Fx -- "$secret_key" >/dev/null; then
         echo "Create the referenced cert-manager Secret and key before installing the issuer." >&2
         exit 1
       fi
-      microk8s helm3 repo update pacroy
-      microk8s helm3 upgrade --install cluster-issuer pacroy/cluster-issuer --namespace cert-manager --version 2.2.0 --reset-values --values /etc/cluster-issuer/azure-dns-values.yaml
+      microk8s helm3 repo add pacroy https://pacroy.github.io/helm-repo --force-update --repository-config "$repo_config" --repository-cache "$repo_cache"
+      microk8s helm3 repo update pacroy --repository-config "$repo_config" --repository-cache "$repo_cache"
+      microk8s helm3 upgrade --install cluster-issuer pacroy/cluster-issuer --namespace cert-manager --version 2.2.0 --reset-values --values /etc/cluster-issuer/azure-dns-values.yaml --repository-config "$repo_config" --repository-cache "$repo_cache"
 %{ endif ~}
 runcmd:
   - |

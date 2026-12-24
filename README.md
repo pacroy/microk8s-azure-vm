@@ -315,8 +315,9 @@ before retrying failed Front Door custom-domain provisioning.
    the credential in Terraform variables, state, cloud-init, shell arguments,
    or Helm values. Restrict access to the source file and Kubernetes Secret.
    On the VM, run `sudo /usr/local/sbin/install-dns01-issuer`. This checks the
-   Secret and key, then installs or upgrades cluster-issuer chart `2.2.0`
-   using the prepared non-secret values. It switches an existing Helm release
+   Secret and key, configures and updates the official chart repository in a
+   dedicated Helm configuration, then installs or upgrades cluster-issuer
+   chart `2.2.0` using the prepared non-secret values. It switches an existing Helm release
    to DNS-01 with reset values; verify renewal before removing the old path.
    Wait for `kubectl wait --for=condition=Ready clusterissuer/letsencrypt-prod --timeout=120s`.
    Request the ingress certificate and confirm it is Ready, matches
@@ -345,7 +346,16 @@ re-enabling `retain_public_web` restores the WAF bypass, and review the plan
 before applying. Changing VM cloud-init
 custom data can replace the VM and disrupt workloads; review every plan and
 back up data before any migration. Existing VMs do not rerun cloud-init after a
-configuration update. To avoid replacing one, follow the
+configuration update. For an existing installer that reports no Helm
+repositories, run the following on the VM before retrying the installer:
+
+```sh
+sudo microk8s helm3 repo add pacroy https://pacroy.github.io/helm-repo --force-update
+sudo /usr/local/sbin/install-dns01-issuer
+```
+
+This replaces a conflicting `pacroy` alias in that sudo user's Helm
+configuration. To avoid replacing an existing VM, follow the
 [chart's Azure DNS instructions](https://github.com/pacroy/cluster-issuer-helm/blob/v2.2.0/README.md#azure-dns-setup)
 to create the Secret and upgrade the chart manually with non-secret values;
 do not assume the installer or values file exists on an old VM.
