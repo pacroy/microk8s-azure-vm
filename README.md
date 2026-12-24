@@ -250,17 +250,18 @@ Run SSH, SCP, and kubectl from a host in AzureCloud; other Internet sources cann
 
 ### D. Front Door and private-origin cutover
 
-The WAF and private-origin infrastructure is provisioned in stages. The public
-web path is disabled by default; for an existing deployment explicitly set
-`retain_public_web=true` before the first apply to avoid an immediate outage.
-While that option is enabled, direct requests bypass the WAF.
-
-Set `dns01_azure` before provisioning the VM, using the Azure DNS zone and
-service principal identifiers and the name and key of the Secret that you
-will create later. These identifiers and the Secret reference are stored in
-Terraform state and cloud-init; **never include the client secret value**:
+The Front Door route and private origin are provisioned in stages. Set
+`application_hostname` to the real, public application FQDN before planning;
+it has no default. `frontdoor_private_link_location` is optional and defaults
+to `southeastasia`. In Terraform Cloud, set `dns01_azure` as a Terraform
+variable with HCL enabled. The `ARM_*` environment variables authenticate
+Terraform to provision Azure infrastructure; the DNS-01 identity below is for
+cert-manager and should be a separate, least-privilege service principal:
 
 ```hcl
+application_hostname = "wiki.example.com"
+frontdoor_health_probe_path = "/status"
+
 dns01_azure = {
   subscription_id     = "00000000-0000-0000-0000-000000000001"
   tenant_id           = "00000000-0000-0000-0000-000000000002"
@@ -273,38 +274,72 @@ dns01_azure = {
 }
 ```
 
-In Terraform Cloud enter the object as a Terraform variable with HCL enabled;
-locally set it in a `.tfvars` file. Replace the examples with the deployment's
-actual identifiers. The zone must be public and authoritative for the
-application hostname. Grant the service principal DNS Zone Contributor on that
-zone, or the equivalent least-privilege DNS record permissions. Set `email` to
-an address monitored for ACME notifications. With
+This is a local `.tfvars` example. In Terraform Cloud, set
+`application_hostname` and `frontdoor_health_probe_path` as separate scalar
+Terraform variables. For `dns01_azure`, paste only the object expression (the
+contents beginning with `{`, without `dns01_azure =`) into its HCL-enabled
+Terraform variable.
+
+Replace the examples with the deployment's actual values. The DNS zone must
+be public, authoritative for the application hostname, and hosted in Azure
+DNS. Grant the DNS-01 service principal DNS Zone Contributor on that zone, or
+equivalent least-privilege record permissions. Its client secret is supplied
+later through a Kubernetes Secret, not a Terraform variable. Terraform state
+and cloud-init contain the identity identifiers and Secret name/key only.
+Set `dns01_azure` before creating the VM so cloud-init prepares the installer
+and its non-secret values. Optionally set `environment` for a non-default
+Azure cloud. Set `email` to an address monitored for ACME notifications. With
 `dns01_azure` unset, no ClusterIssuer is installed or installer prepared.
 
-Before the first apply, check public CAA records for the application hostname,
-its CNAME target if applicable, and parent domains when no closer CAA record
-exists. Front Door's managed certificate uses DigiCert: if CAA restricts
-issuance, authorize it with `0 issue "digicert.com"`. Preserve other required
-issuer authorizations, such as `0 issue "letsencrypt.org"` for the origin
-certificate. A new CAA record at the hostname overrides inherited parent CAA
-records, so include all needed issuers there. If no CAA records apply, no CAA
-record is required. Verify changes in public DNS and allow for cached TTLs
-before retrying failed Front Door custom-domain provisioning.
+BookStack and its database are application workloads; this Terraform project
+does not install them. Deploy BookStack using your selected chart/image and
+create the application Secret and matching values it requires. For the
+LinuxServer image, its documented settings include `APP_URL`, `APP_KEY`,
+`DB_HOST`, `DB_USERNAME`, `DB_PASSWORD`, and `DB_DATABASE`; follow the chart's
+Secret references and values format, and keep `APP_KEY` stable across
+restarts. See the [BookStack installation guide](https://www.bookstackapp.com/docs/admin/installation/)
+and [LinuxServer BookStack image documentation](https://docs.linuxserver.io/images/docker-bookstack/).
+Keep the BookStack Secret separate from the Azure DNS Secret.
 
-1. Apply with `frontdoor_route_enabled=false` and `waf_mode="Detection"`.
-   Enable Azure Front Door WAF diagnostic logs to a suitable destination and
-   apply appropriate retention and access controls before testing. The initial
-   WAF policy uses Microsoft Default Rule Set 2.1.
+Before cutover, inspect public CAA policy for the application hostname, its
+parent zone, and the target if the hostname is a CNAME. Front Door managed
+TLS needs DigiCert, while the origin certificate needs Let's Encrypt. Where
+CAA restricts issuance, the effective policy must authorize both
+`0 issue "digicert.com"` and `0 issue "letsencrypt.org"`; preserve any other
+issuers you rely on. A CAA record at a name overrides the inherited parent
+policy. A CNAME owner cannot also have a CAA record set; for a CNAME hostname,
+check the effective policy inherited from its parent and the alias target, and
+publish the needed issuers where your DNS provider supports them. At an apex
+using an Azure DNS alias A record, CAA is a separate record set and can
+coexist with the alias. If no CAA policy applies, no CAA record is required.
+Verify public DNS after changes and wait out the published TTL before retrying
+certificate provisioning or changing application traffic.
+
+1. Configure Terraform with `frontdoor_route_enabled=false`,
+   `frontdoor_health_probe_path="/status"` for BookStack, and
+   `waf_mode="Detection"`, then apply. The initial WAF policy uses Microsoft
+   Default Rule Set 2.1. Enable Front Door WAF diagnostic logs to a suitable
+   destination, with appropriate retention and access controls, before
+   testing. For an existing deployment, set `retain_public_web=true` on the
+   first apply only if needed to preserve its old public web path during
+   migration. That direct path bypasses WAF; constrain it with
+   `http_access_rules`. If enabled with no rules, HTTP and HTTPS are open to
+   the Internet without WAF inspection.
 2. Approve the pending Front Door private endpoint connection in the Private
    Link Service shown by `terraform output -raw private_link_service_id`.
    Reserve the dedicated Private Link NAT subnet for this service; do not
    place other workloads in it.
-3. Use `terraform output -raw frontdoor_domain_validation_token` to create the
-   `_dnsauth` TXT record requested by Front Door and wait for domain validation.
-   This record validates ownership; it is not the application's traffic record.
-4. After cert-manager is installed, securely create the referenced Secret in
-   cert-manager's cluster-resource namespace (`cert-manager` by default), using
-   a protected file containing only the service principal's client secret:
+3. Use `terraform output -raw frontdoor_domain_validation_token` as the value
+   of Front Door's domain-validation TXT record. For
+   `wiki.example.com`, the record name is `_dnsauth.wiki.example.com`; for an
+   apex domain, Azure DNS uses the label `_dnsauth` at the zone root. This
+   ownership record is separate from both the application traffic record and
+   cert-manager's `_acme-challenge` records. Wait until Front Door reports
+   domain validation complete.
+4. After cert-manager is installed, create the Azure DNS Secret in
+   cert-manager's cluster-resource namespace (`cert-manager` by default),
+   using a protected file containing only the DNS-01 service principal's
+   client secret:
 
    ```sh
    kubectl -n cert-manager create secret generic azuredns-config \
@@ -314,51 +349,86 @@ before retrying failed Front Door custom-domain provisioning.
    Replace the example Secret name and key to match `dns01_azure`. Do not put
    the credential in Terraform variables, state, cloud-init, shell arguments,
    or Helm values. Restrict access to the source file and Kubernetes Secret.
-   On the VM, run `sudo /usr/local/sbin/install-dns01-issuer`. This checks the
-   Secret and key, configures and updates the official chart repository in a
-   dedicated Helm configuration, then installs or upgrades cluster-issuer
-   chart `2.2.0` using the prepared non-secret values. It switches an existing Helm release
-   to DNS-01 with reset values; verify renewal before removing the old path.
-   Wait for `kubectl wait --for=condition=Ready clusterissuer/letsencrypt-prod --timeout=120s`.
-   Request the ingress certificate and confirm it is Ready, matches
-   `application_hostname`, and is trusted. cert-manager manages the
-   `_acme-challenge` TXT records; Terraform does not manage them.
-5. Set `frontdoor_route_enabled=true` and apply. Wait for the managed edge
-   certificate, private endpoint approval, and origin health. The origin uses
-   HTTPS, certificate-name validation, and the application hostname as its Host
-   header. Configure `frontdoor_health_probe_path` to an unauthenticated path
-   returning HTTP 200 on an HTTPS GET.
-6. Point the application DNS CNAME, or an appropriate apex alias, to
-   `terraform output -raw frontdoor_hostname`. This traffic record is separate
-   from the `_dnsauth` and `_acme-challenge` TXT records. Verify HTTPS and the
-   HTTP-to-HTTPS redirect through Front Door, then set `retain_public_web=false`
-   and apply. Verify direct requests to the public IP on ports 80 and 443 fail,
-   while SSH, kubectl, and VM outbound access still work.
-7. Exercise expected BookStack traffic, review the WAF diagnostic logs, and
-   tune false positives in the Terraform-managed policy. Detection mode only
-   logs matches; it does not block them. After validation, set
-   `waf_mode="Prevention"` and apply, then repeat the application checks.
+5. On the VM, run `sudo /usr/local/sbin/install-dns01-issuer`. The installer
+   checks the Secret and key, configures and updates the official chart
+   repository in a dedicated Helm configuration, then installs or upgrades
+   cluster-issuer chart `2.2.0` using prepared non-secret values. It switches
+   an existing Helm release to DNS-01 with reset values; verify renewal before
+   removing the old path. Wait for
+   `kubectl wait --for=condition=Ready clusterissuer/letsencrypt-prod --timeout=120s`.
+6. Deploy or update BookStack only after the ClusterIssuer is Ready. Configure
+   its ingress for `application_hostname`, HTTPS, and the
+   `letsencrypt-prod` ClusterIssuer; supply the application Secret and values
+   required by the chart/image you chose. Wait for the ingress certificate to
+   become Ready, confirm it covers `application_hostname` and is trusted, and
+   verify BookStack is healthy. BookStack's unauthenticated `/status` endpoint
+   returns HTTP 200 when its database, cache, and session checks pass; a failed
+   check returns HTTP 500. See the [BookStack status route](https://github.com/BookStackApp/BookStack/blob/release/routes/web.php).
+7. Set `frontdoor_route_enabled=true` and apply only after the origin
+   certificate and application are ready. Wait for the Front Door managed
+   certificate, private endpoint approval, and healthy origin. Front Door
+   connects to the origin over HTTPS, validates its certificate name, and
+   sends `application_hostname` as the Host header. Its health probe is an
+   HTTPS GET; `/status` is a suitable BookStack path.
+8. Before changing public DNS, test the Front Door endpoint while preserving
+   the application hostname for TLS and the HTTP Host header:
 
-The operator manages the application and Front Door validation records;
-cert-manager manages the DNS-01 challenge records outside Terraform. For
-rollback, retain the previous DNS target and configuration, understand that
-re-enabling `retain_public_web` restores the WAF bypass, and review the plan
-before applying. Changing VM cloud-init
-custom data can replace the VM and disrupt workloads; review every plan and
-back up data before any migration. Existing VMs do not rerun cloud-init after a
-configuration update. For an existing installer that reports no Helm
-repositories, run the following on the VM before retrying the installer:
+   ```sh
+   APP_HOSTNAME="wiki.example.com"
+   FRONTDOOR_HOSTNAME="$(terraform output -raw frontdoor_hostname)"
+   curl --fail --show-error --silent \
+     --connect-to "${APP_HOSTNAME}:443:${FRONTDOOR_HOSTNAME}:443" \
+     "https://${APP_HOSTNAME}/status"
+   curl --head --show-error \
+     --connect-to "${APP_HOSTNAME}:80:${FRONTDOOR_HOSTNAME}:80" \
+     "http://${APP_HOSTNAME}/"
+   ```
+
+   Replace the example hostname. Confirm the first request returns healthy
+   status with a valid HTTPS certificate and the second redirects to HTTPS.
+   Also exercise BookStack login and expected application traffic.
+9. Change the application traffic record to Front Door. For a subdomain, use a
+   CNAME to `terraform output -raw frontdoor_hostname`. For an apex hostname in
+   Azure DNS, use an alias A record targeting the Front Door endpoint; do not
+   pin a Front Door IP address. See [Azure Front Door apex-domain guidance](https://learn.microsoft.com/en-us/azure/frontdoor/apex-domain).
+   Keep the `_dnsauth` validation record and `_acme-challenge` records
+   separate. Check public DNS from outside the VM and allow for the old record
+   TTL to expire. Re-test HTTPS, redirect, `/status`, login, and expected app
+   traffic through the public name.
+10. Once Front Door is serving the application, set `retain_public_web=false`
+    and apply. From a network not covered by any temporary allow rule, verify
+    direct requests to the VM's public IP on ports 80 and 443 fail; also verify
+    SSH, kubectl, and VM outbound access still work. Review WAF diagnostic
+    logs and tune false positives while `waf_mode="Detection"`; Detection logs
+    matches but does not block them. Switch to `waf_mode="Prevention"` only
+    after this review, apply, and repeat the application checks.
+
+The operator manages the application traffic and Front Door validation
+records; cert-manager manages `_acme-challenge` TXT records outside Terraform.
+For rollback, keep the old DNS target and its TTL information until cutover is
+verified. If needed, restore the previous traffic record. Re-enabling
+`retain_public_web` restores a direct public path that bypasses WAF; restrict
+it with `http_access_rules` (an empty list allows all Internet sources) and
+disable it again as soon as the rollback is complete.
+
+Cloud-init runs at initial VM creation; existing VMs do not rerun it after a
+Terraform configuration update. A change to VM cloud-init custom data can
+replace the VM and disrupt workloads. Review every plan and back up data before
+applying a change that proposes replacement. If an existing installer reports
+that there are no Helm repositories, repair the sudo user's repository
+configuration and retry:
 
 ```sh
 sudo microk8s helm3 repo add pacroy https://pacroy.github.io/helm-repo --force-update
 sudo /usr/local/sbin/install-dns01-issuer
 ```
 
-This replaces a conflicting `pacroy` alias in that sudo user's Helm
-configuration. To avoid replacing an existing VM, follow the
-[chart's Azure DNS instructions](https://github.com/pacroy/cluster-issuer-helm/blob/v2.2.0/README.md#azure-dns-setup)
+This repairs or replaces a conflicting `pacroy` alias in that sudo user's Helm
+configuration. If the installer or prepared values file is absent on an old
+VM, follow the [chart's Azure DNS instructions](https://github.com/pacroy/cluster-issuer-helm/blob/v2.2.0/README.md#azure-dns-setup)
 to create the Secret and upgrade the chart manually with non-secret values;
-do not assume the installer or values file exists on an old VM.
+do not apply a VM replacement solely to obtain the cloud-init-generated
+installer.
 
 ## Troubleshooting
 
