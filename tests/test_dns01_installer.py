@@ -24,6 +24,9 @@ class InstallerTest(unittest.TestCase):
         template = (ROOT / "init.cfg.tftpl").read_text()
         script = template.split("    content: |\n", 1)[1].split("%{ endif ~}", 1)[0]
         script = textwrap.dedent(script)
+        installer_path = 'PATH="/snap/bin:$PATH"'
+        self.assertEqual(script.count(installer_path), 1)
+        script = script.replace(installer_path, 'PATH="$MOCK_BIN:/usr/bin:/bin"')
         fields = (
             ("dns01_secret_name", "azuredns-config"),
             ("dns01_secret_key", "client-secret"),
@@ -44,7 +47,9 @@ class InstallerTest(unittest.TestCase):
               exit 1
             elif [ "$1 $2 $3" = "helm3 repo update" ] && [ "$FAIL_UPDATE" = yes ]; then
               echo "repository update failed" >&2
-              exit 1
+              case " $* " in
+                *" --fail-on-repo-update-fail "*) exit 1 ;;
+              esac
             fi
         """
         mock.write_text(textwrap.dedent(mock_script))
@@ -53,6 +58,7 @@ class InstallerTest(unittest.TestCase):
         self.env = dict(
             os.environ,
             PATH=f"{tmp}:{os.environ['PATH']}",
+            MOCK_BIN=str(tmp),
             CALLS=str(self.calls),
             SECRET_KEY="client-secret",
             FAIL_ADD="no",
@@ -85,6 +91,7 @@ class InstallerTest(unittest.TestCase):
                 calls[offset + 1],
             )
             self.assertIn("helm3 repo update pacroy", calls[offset + 2])
+            self.assertIn("--fail-on-repo-update-fail", calls[offset + 2])
             self.assertIn(
                 "helm3 upgrade --install cluster-issuer pacroy/cluster-issuer",
                 calls[offset + 3],
@@ -99,6 +106,13 @@ class InstallerTest(unittest.TestCase):
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+
+    def test_mock_does_not_depend_on_inherited_path(self):
+        """Keep all MicroK8s commands stubbed despite the caller's PATH."""
+        self.env["PATH"] = "/usr/bin:/bin"
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 4)
 
     def test_repository_failure_stops_install(self):
         """Propagate repository registration errors without installing."""
