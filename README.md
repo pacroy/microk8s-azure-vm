@@ -78,10 +78,10 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
 
 2. Add the following `Terraform variables`:
 
-    | Variable            | Description                                                         |
-    | ------------------- | ------------------------------------------------------------------- |
-    | resource_group_name | Resource group name to provision all resources.                     |
-    | suffix              | Suffix of all resource names.                                       |
+    | Variable | Description |
+    | --- | --- |
+    | resource_group_name | Resource group name to provision all resources. |
+    | suffix | Suffix of all resource names. |
     | application_hostname | Application hostname for Front Door and the origin certificate. |
     | frontdoor_private_link_location | Supported Front Door Private Link region. |
     | retain_public_web | Temporary migration only; retains a direct public WAF bypass. |
