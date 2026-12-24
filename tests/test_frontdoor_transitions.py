@@ -1,0 +1,60 @@
+"""Verify resource actions across mocked Front Door transitions."""
+
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FrontDoorTransitionTest(unittest.TestCase):
+    """Inspect plans, not just resource attributes, for replacement."""
+
+    def test_removal_and_recreation_preserve_core_resources(self):
+        """Check that the planned transitions keep core resources unchanged."""
+        result = subprocess.run(
+            [
+                "terraform",
+                "test",
+                "-json",
+                "-verbose",
+                "-filter=tests/private_ingress.tftest.hcl",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        plans = {}
+        for line in result.stdout.splitlines():
+            event = json.loads(line)
+            if event["type"] == "test_plan":
+                plans[event["@testrun"]] = {
+                    resource["address"]: resource["change"]["actions"]
+                    for resource in event["test_plan"]["resource_changes"]
+                }
+
+        for run, frontdoor_action in (
+            ("transition_disable_plan", "delete"),
+            ("transition_reenable_plan", "create"),
+        ):
+            with self.subTest(run=run):
+                self.assertIn(run, plans)
+                plan = plans[run]
+                for address in (
+                    "azurerm_linux_virtual_machine.main",
+                    "azurerm_public_ip.main",
+                    "azurerm_private_link_service.ingress",
+                ):
+                    self.assertEqual(plan.get(address), ["no-op"], address)
+                self.assertEqual(
+                    plan.get("azurerm_cdn_frontdoor_profile.main[0]"),
+                    [frontdoor_action],
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

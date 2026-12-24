@@ -11,16 +11,16 @@ The following resources will be created:
 - A virtual network with one `default` subnet associated with a network security group that allow:
   - Incoming SSH (randomized VM port) and kubectl (port 16443) traffic from AzureCloud
   - Incoming HTTPS traffic to the NGINX ingress NodePort from the Private Link Service NAT subnet and Azure load-balancer probes
-  - No other inbound traffic to the ingress NodePorts, unless the temporary migration option is enabled
+  - No other inbound traffic to the ingress NodePorts, unless the direct public web option is enabled
 - A Linux virtual machine (Ubuntu 24.04 LTS) deployed in the `default` subnet.
 - A public IP for the public load balancer.
 - A public load balancer that will route:
   - Incoming SSH traffics from a random port (20000-24999) to VM random SSH port (10001-16442).
   - Incoming kubectl traffics from a random port (25000-29999) to VM port 16443.
-  - HTTP and HTTPS traffic only while the temporary public-web migration option is enabled.
+  - HTTP and HTTPS traffic only while the direct public web option is enabled.
   - Outbound traffics from the VM to the Internet via the public IP
 - An internal Standard Load Balancer and Private Link Service for HTTPS to the ingress NodePort.
-- Azure Front Door Premium with a custom domain and WAF. The WAF starts in Detection mode and does not block requests until switched to Prevention mode.
+- Azure Front Door Premium with a custom domain and WAF by default. Front Door can be disabled for direct public access; the WAF is then absent.
 
 The Linux virtual machine will also be initialized using [cloud-init](https://cloudinit.readthedocs.io/en/latest/) configuration that perform the following:
 
@@ -43,7 +43,7 @@ The Linux virtual machine will also be initialized using [cloud-init](https://cl
 - [Azure CLI](https://docs.microsoft.com/en-us/cli/azure/install-azure-cli), [log in to Azure Cloud](https://docs.microsoft.com/en-us/cli/azure/authenticate-azure-cli) and [change to the subscription](https://docs.microsoft.com/en-us/cli/azure/manage-azure-subscriptions-azure-cli#change-the-active-subscription) you want to deploy to
 - [kubectl](https://kubernetes.io/docs/tasks/tools/#kubectl)
 - Clone this repository to your computer
-- An application hostname in an Azure DNS zone and an Azure region supported by [Front Door Private Link](https://learn.microsoft.com/en-us/azure/frontdoor/private-link).
+- An application hostname in an Azure DNS zone. When using Front Door, choose an Azure region supported by [Front Door Private Link](https://learn.microsoft.com/en-us/azure/frontdoor/private-link).
 
 **DNS-01 requires operator setup.** cert-manager is installed at bootstrap,
 but the ClusterIssuer is not installed until the operator creates the Azure
@@ -66,6 +66,9 @@ verified. Front Door Private Link requires a trusted, matching certificate.
 Before provisioning the VM, configure `dns01_azure` as described in
 [Front Door and private-origin cutover](#d-front-door-and-private-origin-cutover).
 Otherwise, cloud-init will not prepare the DNS-01 issuer installer.
+For a new deployment without Front Door, follow
+[Fresh installation with direct access](#fresh-installation-with-direct-access)
+before the first apply and continue there after connecting.
 
 There are 2 ways to execute your workspace:
 
@@ -87,8 +90,9 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | application_hostname | Application hostname for Front Door and the origin certificate. |
     | frontdoor_private_link_location | Optional supported Front Door Private Link region. Defaults to `southeastasia`. |
     | dns01_azure | Azure DNS identifiers and Kubernetes Secret reference for DNS-01; see the cutover instructions. |
-    | retain_public_web | Temporary migration only; retains a direct public WAF bypass. |
-    | http_access_rules | Optional named IP ranges for the temporary public web path. |
+    | enable_frontdoor | Optional; defaults to `true`. Set `false` to remove Front Door and its WAF. |
+    | retain_public_web | Enables direct public HTTP/HTTPS, bypassing WAF; required when Front Door is disabled. |
+    | http_access_rules | Optional named IP ranges for the direct public web path. |
 
     Existing Terraform Cloud workspaces must set `application_hostname` as a
     Terraform variable before planning this configuration, including
@@ -174,7 +178,7 @@ Use this method if you use your personal credential to log in Azure.
 
     For an existing deployment, set `retain_public_web=true` on the first apply
     to preserve the legacy path while preparing the private origin. To restrict
-    that temporary path to specific IP ranges:
+    that direct path to specific IP ranges:
 
     ```sh
     terraform apply -var resource_group_name="your_resource_group" -var suffix="your_instance_suffix" -var application_hostname="bookstack.example.com" -var retain_public_web=true -var 'http_access_rules=[{name="AllowOffice",source_ip_ranges=["192.0.2.0/24","198.51.100.0/24"]},{name="AllowPartner",source_ip_ranges=["203.0.113.0/24"]}]'
@@ -246,7 +250,9 @@ Run SSH, SCP, and kubectl from a host in AzureCloud; other Internet sources cann
 
     You should see the only node of your MicroK8s cluster and it is now ready for your use.
 
-8. Complete the Front Door and certificate cutover below. Do not point the application hostname at the VM's public IP.
+8. Complete the certificate cutover and the selected traffic setup below. Point
+   the application hostname at the public IP only when intentionally using the
+   direct public web mode described in section E.
 
 ### D. Front Door and private-origin cutover
 
@@ -438,6 +444,158 @@ verified. If needed, restore the previous traffic record. Re-enabling
 it with `http_access_rules` (an empty list allows all Internet sources) and
 disable it again as soon as the rollback is complete.
 
+### E. Use direct public access without Front Door
+
+`enable_frontdoor` defaults to `true`, preserving the existing Front Door
+configuration. Set it to `false` only with `retain_public_web=true`; Terraform
+rejects disabling both paths. Disabling Front Door destroys its profile,
+endpoint, origin, custom domain, route, WAF policy and associations.
+`frontdoor_hostname` and `frontdoor_domain_validation_token` are unavailable
+in this mode. `frontdoor_route_enabled` has no effect while Front Door is
+disabled; set it to `false` before recreating Front Door to stage validation.
+
+**Security:** Direct HTTP/HTTPS goes to the public load balancer and bypasses
+Front Door and its WAF. `http_access_rules` restricts which source IPs can
+connect; an empty list permits the Internet on both ports. Include all
+intended client networks, not only `AzureFrontDoor.Backend`, and use the
+smallest feasible CIDR ranges. Review the ingress controller's HTTPS redirect,
+application authentication, trusted proxy settings, and logging: Front Door's
+redirect, TLS certificate, WAF and diagnostics no longer protect this path.
+Existing `http_access_rules` apply only when `retain_public_web=true`.
+
+The private load balancer, Private Link Service, NAT subnet, public load
+balancer, public IP, VM, disks and cluster are **not** removed by this option.
+They can still incur charges, as can retained diagnostic resources and
+traffic. Disabling Front Door removes its managed resources, not every
+Front Door-related or infrastructure charge; consult Azure pricing for the
+actual resources and usage.
+
+#### Fresh installation with direct access
+
+1. Before the first apply, set `application_hostname` to the public
+   application FQDN and configure `dns01_azure` and `email` as described at
+   the start of [section D](#d-front-door-and-private-origin-cutover). Grant
+   the DNS-01 identity access to the authoritative public Azure DNS zone.
+   The identity's secret is supplied later as a Kubernetes Secret, not a
+   Terraform variable. Ensure effective CAA policy permits Let's Encrypt.
+2. Set `enable_frontdoor=false` and `retain_public_web=true`. Configure
+   `http_access_rules` for all intended clients; an empty list exposes HTTP
+   and HTTPS to the Internet without WAF. For Terraform Cloud, set these as
+   Terraform variables and enter `http_access_rules` as HCL. For local
+   execution, include them in your `.tfvars` file or `terraform apply`
+   arguments, along with the required variables from section B:
+
+   ```hcl
+   enable_frontdoor  = false
+   retain_public_web = true
+   http_access_rules = [
+     { name = "Office", source_ip_ranges = ["192.0.2.0/24"] }
+   ]
+   ```
+
+   Replace the example range with your clients' networks. Review the plan,
+   apply, and complete [Configure and Connect](#c-configure-and-connect).
+3. Create the Azure DNS Secret and install the DNS-01 ClusterIssuer using
+   steps 4 and 5 of [section D](#d-front-door-and-private-origin-cutover).
+   Deploy BookStack and its required Secrets using step 6 there, and wait for
+   the ingress certificate to be Ready, trusted, and valid for the hostname.
+   These steps do not require Front Door domain validation or Private Link
+   approval. Preserve DNS-01 access for certificate renewal.
+4. Publish the application hostname as an Azure DNS A alias to the public IP
+   resource, or as an A record containing its static IP. Obtain the address
+   with `terraform output -json public_ip | jq -r '.ip_address'`. Preserve
+   any applicable CAA policy and remove a conflicting CNAME first. A regular
+   A record must be updated if the public IP changes. Verify external DNS,
+   HTTPS, HTTP-to-HTTPS redirect, `/status`, login and expected application
+   traffic from allowed clients, and confirm denied clients cannot connect.
+
+#### Switch from Front Door to direct access
+
+1. Back up the application, database, persistent volumes and application key.
+   Record the existing DNS traffic record, TTL, and Front Door settings.
+   Preserve the Azure DNS credentials Secret, cert-manager, the DNS-01 issuer,
+   `_acme-challenge` access and the trusted origin certificate for
+   `application_hostname`; the Front Door managed edge certificate is not the
+   certificate used by direct ingress. Verify issuance **and renewal** before
+   removing the old path. Keep CAA authorization for Let's Encrypt; preserve
+   other issuer authorizations required by your environment.
+2. With `enable_frontdoor=true`, set `retain_public_web=true` and configure
+   `http_access_rules` for intended clients. Review the Terraform plan and
+   apply only after confirming the change does not replace the VM, OS disk,
+   public IP or unrelated resources. In Terraform Cloud, set these as
+   Terraform variables; `http_access_rules` is an HCL list. Confirm the direct
+   path works from an allowed external network before changing DNS:
+
+   ```sh
+   APP_HOSTNAME="wiki.example.com"
+   PUBLIC_IP="$(terraform output -json public_ip | jq -r '.ip_address')"
+   curl --fail --show-error --silent --noproxy '*' \
+     --resolve "${APP_HOSTNAME}:443:${PUBLIC_IP}" \
+     "https://${APP_HOSTNAME}/status"
+   curl --head --show-error --noproxy '*' \
+     --resolve "${APP_HOSTNAME}:80:${PUBLIC_IP}" \
+     "http://${APP_HOSTNAME}/"
+   ```
+
+   Replace the example hostname. Verify the origin certificate is trusted and
+   matches it, `/status` is healthy, HTTP redirects to HTTPS, and BookStack
+   login and normal traffic work. Test from another network to confirm the
+   intended access restrictions. Do not remove Front Door if any check fails.
+3. Change the application traffic record from Front Door to the public IP.
+   In Azure DNS, an A alias can target the **public IP resource**, preserving
+   a same-name CAA record; see the [public-IP alias tutorial](https://learn.microsoft.com/en-us/azure/dns/tutorial-alias-pip).
+   Register `Microsoft.Network` in both subscriptions if the DNS zone and
+   public IP resource are in different subscriptions. A normal A record with
+   the static public IP is another option; it must be updated if that IP is
+   replaced. If converting from a CNAME, remove the conflicting CNAME before
+   creating the A record; a CNAME cannot coexist with an A or CAA record at
+   the same name. Preserve the CAA policy and validate its effective scope.
+   DNS changes can interrupt traffic during the transition.
+4. Verify public DNS and HTTPS, redirect, `/status`, login and expected
+   application traffic from allowed clients. Wait for the previous record's
+   TTL and check external resolvers before removing Front Door; cached answers
+   can still send traffic to the old endpoint. If needed, restore the saved
+   Front Door traffic record while that endpoint still exists and repeat the
+   checks.
+5. Set `enable_frontdoor=false`, keep `retain_public_web=true`, and set
+   `frontdoor_route_enabled=false`. Review the plan before applying: it should
+   destroy the Front Door and WAF resources, **not** replace or destroy the VM,
+   OS disk, public IP, public load balancer, Private Link Service or unrelated
+   resources. Stop and investigate any unexpected replacement or destruction,
+   including one caused by changed cloud-init. After applying, recheck public
+   DNS, HTTPS, application traffic and allowed/denied access. The old Front
+   Door DNS alias and managed certificate will no longer serve traffic.
+
+#### Recreate Front Door
+
+1. Keep `retain_public_web=true` and the public DNS record pointing to the
+   public IP. Set `enable_frontdoor=true`, `frontdoor_route_enabled=false`,
+   and `waf_mode="Detection"`. Review the plan for unexpected VM, disk, public
+   IP or other unrelated changes before applying. Re-creation makes a new
+   Front Door endpoint and managed certificate; do not assume the previous
+   hostname, domain validation token or Private Link approval remains valid.
+2. Follow [Front Door and private-origin cutover](#d-front-door-and-private-origin-cutover)
+   from the Private Link approval and `_dnsauth` validation steps. Obtain the
+   new `frontdoor_domain_validation_token`, update the TXT record as requested,
+   and approve the new pending private endpoint connection. Confirm CAA allows
+   DigiCert for the new edge certificate and Let's Encrypt for the origin.
+   Keep DNS-01 renewal working and confirm the origin certificate is trusted
+   and covers `application_hostname`.
+3. Once the origin is healthy, enable the route, verify the managed edge
+   certificate and test Front Door with `curl --connect-to` as described above.
+   Change the traffic record to the **new** Front Door endpoint only after
+   these checks pass. Preserve same-name CAA by using an Azure DNS A alias if
+   appropriate; wait for DNS propagation and verify HTTPS, redirect, health
+   and application traffic. The direct path remains a WAF bypass throughout.
+4. Review the plan, set `retain_public_web=false` and apply only after the
+   Front Door path is verified. Confirm ports 80 and 443 on the public IP are
+   no longer directly reachable, review WAF logs in Detection mode, tune false
+   positives, and switch to Prevention only after validation. If cutover
+   fails while the public path remains enabled, restore its public-IP traffic
+   record and recheck DNS and application access; account for cached TTLs.
+
+### F. Existing VM and issuer recovery
+
 Cloud-init runs at initial VM creation; existing VMs do not rerun it after a
 Terraform configuration update. A change to VM cloud-init custom data can
 replace the VM and disrupt workloads. Review every plan and back up data before
@@ -555,7 +713,7 @@ Afterward verify the Private Link connection and origin health before cutover.
 
 The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud.
 The ingress NodePorts now deny other inbound sources, including the default
-virtual-network allowance. `http_access_rules` is used only when the temporary
+virtual-network allowance. `http_access_rules` is used only when the direct public
 `retain_public_web` migration option is enabled.
 
 For an existing deployment, run the following `terraform destroy` command using the previous configuration, then switch to this version before running `terraform apply`. This removes the old priority-100 rule.

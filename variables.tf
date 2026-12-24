@@ -4,7 +4,7 @@ variable "resource_group_name" {
 }
 
 variable "http_access_rules" {
-  description = "Ordered legacy HTTP/HTTPS inbound rules, used only while retain_public_web is true. An empty list allows access from the Internet."
+  description = "Ordered direct HTTP/HTTPS inbound rules, used only while retain_public_web is true. An empty list allows access from the Internet without WAF."
   type = list(object({
     name             = string
     source_ip_ranges = list(string)
@@ -33,9 +33,22 @@ variable "http_access_rules" {
 }
 
 variable "retain_public_web" {
-  description = "Temporarily retain the legacy public HTTP/HTTPS path during migration. This bypasses WAF."
+  description = "Enable the direct public HTTP/HTTPS path. This bypasses WAF and is required when Front Door is disabled."
   type        = bool
   default     = false
+  nullable    = false
+}
+
+variable "enable_frontdoor" {
+  description = "Create Azure Front Door and its WAF. Disable only with the direct public web path enabled."
+  type        = bool
+  default     = true
+  nullable    = false
+
+  validation {
+    condition     = var.enable_frontdoor || var.retain_public_web
+    error_message = "Disabling Front Door requires retain_public_web = true so the application retains a public path."
+  }
 }
 
 variable "application_hostname" {

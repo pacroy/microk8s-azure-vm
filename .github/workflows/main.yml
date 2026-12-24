@@ -52,3 +52,7 @@ jobs:
         shell: bash
         run: |
           terraform validate
+      - name: Test Front Door transitions and installer
+        shell: bash
+        run: |
+          python3 -m unittest discover -s tests -p 'test_*.py'
