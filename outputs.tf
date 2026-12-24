@@ -65,11 +65,11 @@ output "location" {
 }
 
 output "frontdoor_hostname" {
-  value = azurerm_cdn_frontdoor_endpoint.main.host_name
+  value = var.enable_frontdoor ? azurerm_cdn_frontdoor_endpoint.main[0].host_name : null
 }
 
 output "frontdoor_domain_validation_token" {
-  value = azurerm_cdn_frontdoor_custom_domain.main.validation_token
+  value = var.enable_frontdoor ? azurerm_cdn_frontdoor_custom_domain.main[0].validation_token : null
 }
 
 output "private_link_service_id" {
