@@ -505,7 +505,7 @@ AzureDiagnostics
 | where TimeGenerated > ago(24h)
 | where ResourceProvider == "MICROSOFT.CDN"
 | where Category == "FrontDoorAccessLog"
-| project TimeGenerated, requestUri_s = column_ifexists("requestUri_s", ""), httpStatusCode_d = column_ifexists("httpStatusCode_d", real(null)), trackingReference_s = column_ifexists("trackingReference_s", "")
+| project TimeGenerated, requestUri_s = column_ifexists("requestUri_s", ""), httpStatusCode_s = column_ifexists("httpStatusCode_s", ""), trackingReference_s = column_ifexists("trackingReference_s", "")
 | order by TimeGenerated desc
 ```
 
