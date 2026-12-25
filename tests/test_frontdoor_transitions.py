@@ -41,9 +41,8 @@ class FrontDoorTransitionTest(unittest.TestCase):
         for address in ("azurerm_linux_virtual_machine.main", "azurerm_public_ip.main"):
             self.assertEqual(changes.get(address), ["no-op"], address)
         self.assertEqual(changes["azurerm_network_security_group.default"], ["update"])
-        self.assertEqual(
-            changes["azurerm_cdn_frontdoor_firewall_policy.main[0]"], ["update"]
-        )
+        waf_policy = "azurerm_cdn_frontdoor_firewall_policy.main[0]"
+        self.assertEqual(changes[waf_policy], ["update"])
 
         for run, frontdoor_action in (
             ("transition_disable_plan", "delete"),
