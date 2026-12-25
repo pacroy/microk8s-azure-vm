@@ -28,6 +28,11 @@ moved {
   to   = azurerm_cdn_frontdoor_firewall_policy.main[0]
 }
 
+moved {
+  from = azurerm_cdn_frontdoor_firewall_policy.main[0]
+  to   = azapi_resource.frontdoor_firewall_policy[0]
+}
+
 resource "azurerm_cdn_frontdoor_profile" "main" {
   count = var.enable_frontdoor ? 1 : 0
 
@@ -120,38 +125,56 @@ resource "azurerm_cdn_frontdoor_custom_domain" "main" {
   }
 }
 
-resource "azurerm_cdn_frontdoor_firewall_policy" "main" {
+resource "azapi_resource" "frontdoor_firewall_policy" {
   count = var.enable_frontdoor ? 1 : 0
 
-  name                = "waf${local.random_id}"
-  resource_group_name = local.resource_group_name
-  sku_name            = azurerm_cdn_frontdoor_profile.main[0].sku_name
-  enabled             = true
-  mode                = var.waf_mode
+  type      = "Microsoft.Network/frontDoorWebApplicationFirewallPolicies@2025-11-01"
+  name      = "waf${local.random_id}"
+  parent_id = data.azurerm_resource_group.main.id
+  location  = "global"
 
-  dynamic "custom_rule" {
-    for_each = length(var.frontdoor_allowed_ip_ranges) == 0 ? [] : [1]
-
-    content {
-      name     = "BlockOutsideAllowedIPs"
-      enabled  = true
-      priority = 1
-      type     = "MatchRule"
-      action   = "Block"
-
-      match_condition {
-        match_variable     = "SocketAddr"
-        operator           = "IPMatch"
-        negation_condition = true
-        match_values       = var.frontdoor_allowed_ip_ranges
+  body = {
+    sku = {
+      name = azurerm_cdn_frontdoor_profile.main[0].sku_name
+    }
+    properties = {
+      policySettings = {
+        enabledState                           = "Enabled"
+        mode                                   = var.waf_mode
+        requestBodyCheck                       = "Enabled"
+        captchaExpirationInMinutes             = 30
+        javascriptChallengeExpirationInMinutes = 30
+      }
+      customRules = {
+        rules = length(var.frontdoor_allowed_ip_ranges) == 0 ? [] : [{
+          name                       = "BlockOutsideAllowedIPs"
+          enabledState               = "Enabled"
+          priority                   = 1
+          ruleType                   = "MatchRule"
+          action                     = "Block"
+          rateLimitDurationInMinutes = 1
+          rateLimitThreshold         = 10
+          matchConditions = concat([{
+            matchVariable   = "SocketAddr"
+            operator        = "IPMatch"
+            negateCondition = true
+            matchValue      = var.frontdoor_allowed_ip_ranges
+            }], var.frontdoor_allow_application_insights_availability ? [{
+            matchVariable   = "SocketAddr"
+            operator        = "ServiceTagMatch"
+            negateCondition = true
+            matchValue      = ["ApplicationInsightsAvailability"]
+          }] : [])
+        }]
+      }
+      managedRules = {
+        managedRuleSets = [{
+          ruleSetType    = "Microsoft_DefaultRuleSet"
+          ruleSetVersion = "2.1"
+          ruleSetAction  = "Block"
+        }]
       }
     }
-  }
-
-  managed_rule {
-    type    = "Microsoft_DefaultRuleSet"
-    version = "2.1"
-    action  = "Block"
   }
 }
 
@@ -163,7 +186,7 @@ resource "azurerm_cdn_frontdoor_security_policy" "main" {
 
   security_policies {
     firewall {
-      cdn_frontdoor_firewall_policy_id = azurerm_cdn_frontdoor_firewall_policy.main[0].id
+      cdn_frontdoor_firewall_policy_id = azapi_resource.frontdoor_firewall_policy[0].id
       association {
         domain {
           cdn_frontdoor_domain_id = azurerm_cdn_frontdoor_custom_domain.main[0].id

@@ -50,6 +50,11 @@ variable "frontdoor_allowed_ip_ranges" {
   nullable    = false
 
   validation {
+    condition     = !var.frontdoor_allow_application_insights_availability || length(var.frontdoor_allowed_ip_ranges) <= 599
+    error_message = "With the availability-test service tag enabled, frontdoor_allowed_ip_ranges must contain at most 599 entries."
+  }
+
+  validation {
     condition = length(var.frontdoor_allowed_ip_ranges) <= 600 && alltrue([
       for ip in var.frontdoor_allowed_ip_ranges : try(
         ip == trimspace(ip) &&
@@ -80,6 +85,13 @@ variable "frontdoor_allowed_ip_ranges" {
     ])
     error_message = "frontdoor_allowed_ip_ranges must not contain duplicate or overlapping addresses or CIDRs."
   }
+}
+
+variable "frontdoor_allow_application_insights_availability" {
+  description = "Exempt Application Insights availability test service IPs from the Front Door socket IP block rule. This is not authentication."
+  type        = bool
+  default     = false
+  nullable    = false
 }
 
 variable "control_access_ip_ranges" {

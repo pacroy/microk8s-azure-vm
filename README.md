@@ -97,6 +97,7 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | retain_public_web | Enables direct public HTTP/HTTPS, bypassing WAF; required when Front Door is disabled. |
     | http_access_rules | Optional named IP ranges for the direct public web path. |
     | frontdoor_allowed_ip_ranges | Optional IP addresses/CIDRs allowed through the Front Door WAF; empty disables the IP rule. |
+    | frontdoor_allow_application_insights_availability | Opt in to exempting Application Insights availability test service IPs from the WAF IP block rule. |
     | control_access_ip_ranges | SSH and Kubernetes API sources; defaults to `["AzureCloud"]`. |
 
     Existing Terraform Cloud workspaces must set `application_hostname` as a
@@ -571,8 +572,9 @@ before any such operation.
 The following optional Terraform variables configure separate paths:
 
 ```hcl
-frontdoor_allowed_ip_ranges = ["192.0.2.0/24", "2001:db8::/32"]
-control_access_ip_ranges    = ["192.0.2.0/24", "198.51.100.10"]
+frontdoor_allowed_ip_ranges                       = ["192.0.2.0/24", "2001:db8::/32"]
+frontdoor_allow_application_insights_availability = true
+control_access_ip_ranges                          = ["192.0.2.0/24", "198.51.100.10"]
 ```
 
 Replace these examples with your actual client networks. An empty
@@ -581,7 +583,22 @@ single WAF custom rule blocks requests whose **socket source IP** is outside
 the combined list. It accepts up to 600 non-overlapping IPv4/IPv6 addresses
 or CIDRs, not IPv4-mapped IPv6 addresses or service tags. A client behind a
 proxy is identified by the proxy's source IP, not an `X-Forwarded-For` header.
-Allowed requests continue through managed WAF rules.
+Allowed requests continue through managed WAF rules. The optional
+`frontdoor_allow_application_insights_availability` defaults to `false`.
+When enabled, the IP block rule matches only if the socket IP is outside both
+the configured ranges **and** the `ApplicationInsightsAvailability` service
+tag. It has no effect when the IP list is empty or Front Door is disabled.
+The tag counts as one match value, leaving a maximum of 599 IP entries.
+This is not a WAF Allow rule: requests exempted from this block still undergo
+managed rule evaluation.
+
+The tag covers availability tests across Azure customers, not just yours; it
+is **not authentication**. Protect sensitive endpoints independently. Review
+[Front Door service tag matching](https://learn.microsoft.com/en-us/azure/web-application-firewall/afds/service-tag-match-condition)
+and [availability test access](https://learn.microsoft.com/en-us/azure/azure-monitor/app/availability).
+Actual tag acceptance and traffic behavior for this configuration have not
+been verified against a live Azure WAF; test your own availability locations
+and permitted and denied clients, and inspect WAF logs after propagation.
 
 The policy's default `waf_mode="Detection"` **only logs** matches, including
 this IP rule; it does not restrict traffic. Blocking requires
@@ -591,6 +608,32 @@ false positives before switching modes. Verify both allowed and denied clients
 after propagation. If Front Door is disabled, this list has no effect.
 The direct public path, if enabled, bypasses WAF entirely; restrict it separately
 with `http_access_rules` or disable `retain_public_web`.
+
+#### WAF provider transition
+
+The existing WAF is now managed by AzAPI using the
+`Microsoft.Network/frontDoorWebApplicationFirewallPolicies@2025-11-01` API:
+AzureRM 4.80 does not expose `ServiceTagMatch`. This changes Terraform state
+ownership even with the new option disabled. The `moved` blocks target the same
+policy ID for both older unindexed and current indexed state; they are not a
+guarantee that Azure will accept the migration or preserve every remote setting.
+AzAPI 2.14 is required; versions 2.8 through 2.11 have a
+[state-move regression](https://github.com/Azure/terraform-provider-azapi/issues/1173).
+The migration has been tested with mocked providers, not an actual Azure WAF
+or a real-state refresh. A synthetic-state probe with the real provider
+required an Azure read even with `-refresh=false`, so it could not verify the
+result offline. Back up state securely and inspect a refreshed
+`terraform plan` before applying. Stop if it shows WAF or security-policy
+replacement, an unexpected WAF update, a changed association, or changes to
+managed rules, settings, or other resources. Out-of-band WAF settings can be
+overwritten: compare the full live policy with the plan. First migrate with
+the option disabled and separately enable it only after confirming the policy
+and association remain intact. Follow your normal change approval and rollback
+procedures; reverting this code also requires a planned state migration.
+
+No additional WAF is intended, but Front Door, WAF requests, availability
+standard tests, and Log Analytics ingestion/retention can incur charges.
+Consult current Azure pricing before deployment.
 
 `control_access_ip_ranges` defaults to `["AzureCloud"]`, preserving the existing
 NSG behavior, including Azure's default virtual-network and load-balancer

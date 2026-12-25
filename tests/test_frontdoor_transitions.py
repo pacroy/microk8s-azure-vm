@@ -29,9 +29,14 @@ class FrontDoorTransitionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
         plans = {}
+        migrations = {}
         for line in result.stdout.splitlines():
             event = json.loads(line)
             if event["type"] == "test_plan":
+                migrations[event["@testrun"]] = {
+                    resource["address"]: resource.get("previous_address")
+                    for resource in event["test_plan"]["resource_changes"]
+                }
                 plans[event["@testrun"]] = {
                     resource["address"]: resource["change"]["actions"]
                     for resource in event["test_plan"]["resource_changes"]
@@ -41,8 +46,21 @@ class FrontDoorTransitionTest(unittest.TestCase):
         for address in ("azurerm_linux_virtual_machine.main", "azurerm_public_ip.main"):
             self.assertEqual(changes.get(address), ["no-op"], address)
         self.assertEqual(changes["azurerm_network_security_group.default"], ["update"])
-        waf_policy = "azurerm_cdn_frontdoor_firewall_policy.main[0]"
+        waf_policy = "azapi_resource.frontdoor_firewall_policy[0]"
         self.assertEqual(changes[waf_policy], ["update"])
+        self.assertIn(
+            plans["migrate_frontdoor_addresses"][waf_policy],
+            (["no-op"], ["update"]),
+        )
+        self.assertEqual(
+            migrations["migrate_frontdoor_addresses"][waf_policy],
+            "azurerm_cdn_frontdoor_firewall_policy.main",
+        )
+        self.assertIn(plans["migrate_indexed_waf"][waf_policy], (["no-op"], ["update"]))
+        self.assertEqual(
+            migrations["migrate_indexed_waf"][waf_policy],
+            "azurerm_cdn_frontdoor_firewall_policy.main[0]",
+        )
 
         for run, frontdoor_action in (
             ("transition_disable_plan", "delete"),

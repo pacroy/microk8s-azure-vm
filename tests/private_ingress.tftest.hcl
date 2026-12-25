@@ -1,4 +1,9 @@
 mock_provider "azurerm" {
+  mock_data "azurerm_resource_group" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg"
+    }
+  }
   mock_resource "azurerm_virtual_network" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/virtualNetworks/test"
@@ -42,6 +47,13 @@ mock_provider "azurerm" {
   mock_resource "azurerm_cdn_frontdoor_route" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/afdEndpoints/afd-abcdefg/routes/application"
+    }
+  }
+}
+mock_provider "azapi" {
+  mock_resource "azapi_resource" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Network/frontDoorWebApplicationFirewallPolicies/wafabcdefg"
     }
   }
 }
@@ -182,7 +194,7 @@ run "private_by_default" {
   assert {
     condition = (
       azurerm_cdn_frontdoor_profile.main[0].sku_name == "Premium_AzureFrontDoor" &&
-      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Detection" &&
+      azapi_resource.frontdoor_firewall_policy[0].body.properties.policySettings.mode == "Detection" &&
       azurerm_cdn_frontdoor_origin.main[0].certificate_name_check_enabled &&
       azurerm_cdn_frontdoor_origin.main[0].host_name == var.application_hostname &&
       azurerm_cdn_frontdoor_origin.main[0].origin_host_header == var.application_hostname &&
@@ -288,7 +300,7 @@ run "detection_route" {
 
   assert {
     condition = (
-      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Detection" &&
+      azapi_resource.frontdoor_firewall_policy[0].body.properties.policySettings.mode == "Detection" &&
       length(azurerm_cdn_frontdoor_security_policy.main) == 1 &&
       azurerm_cdn_frontdoor_route.main[0].forwarding_protocol == "HttpsOnly"
     )
@@ -309,7 +321,7 @@ run "cutover" {
       azurerm_cdn_frontdoor_route.main[0].forwarding_protocol == "HttpsOnly" &&
       azurerm_cdn_frontdoor_route.main[0].https_redirect_enabled &&
       !azurerm_cdn_frontdoor_route.main[0].link_to_default_domain &&
-      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Prevention" &&
+      azapi_resource.frontdoor_firewall_policy[0].body.properties.policySettings.mode == "Prevention" &&
       length(azurerm_cdn_frontdoor_security_policy.main) == 1 &&
       length(azurerm_cdn_frontdoor_custom_domain_association.main) == 1
     )
@@ -368,12 +380,31 @@ run "migrate_frontdoor_addresses" {
       azurerm_cdn_frontdoor_origin_group.main[0].id == run.legacy_frontdoor.origin_group_id &&
       azurerm_cdn_frontdoor_origin.main[0].id == run.legacy_frontdoor.origin_id &&
       azurerm_cdn_frontdoor_custom_domain.main[0].id == run.legacy_frontdoor.custom_domain_id &&
-      azurerm_cdn_frontdoor_firewall_policy.main[0].id == run.legacy_frontdoor.firewall_policy_id &&
+      azapi_resource.frontdoor_firewall_policy[0].id == run.legacy_frontdoor.firewall_policy_id &&
       azurerm_cdn_frontdoor_security_policy.main[0].id == run.legacy_frontdoor.security_policy_id &&
       azurerm_cdn_frontdoor_route.main[0].id == run.legacy_frontdoor.route_id &&
       azurerm_cdn_frontdoor_custom_domain_association.main[0].id == run.legacy_frontdoor.association_id
     )
     error_message = "The default configuration must retain all existing unindexed Front Door resources."
+  }
+}
+
+run "indexed_waf" {
+  command   = apply
+  state_key = "indexed_waf"
+
+  module {
+    source = "./tests/fixtures/indexed-waf"
+  }
+}
+
+run "migrate_indexed_waf" {
+  command   = plan
+  state_key = "indexed_waf"
+
+  assert {
+    condition     = azapi_resource.frontdoor_firewall_policy[0].id == run.indexed_waf.firewall_policy_id
+    error_message = "The indexed WAF must retain its resource ID during the provider move."
   }
 }
 
@@ -412,7 +443,7 @@ run "direct_public_mode" {
       length(azurerm_cdn_frontdoor_origin_group.main) == 0 &&
       length(azurerm_cdn_frontdoor_origin.main) == 0 &&
       length(azurerm_cdn_frontdoor_custom_domain.main) == 0 &&
-      length(azurerm_cdn_frontdoor_firewall_policy.main) == 0 &&
+      length(azapi_resource.frontdoor_firewall_policy) == 0 &&
       length(azurerm_cdn_frontdoor_security_policy.main) == 0 &&
       length(azurerm_cdn_frontdoor_route.main) == 0 &&
       length(azurerm_cdn_frontdoor_custom_domain_association.main) == 0 &&

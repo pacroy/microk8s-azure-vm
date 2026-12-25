@@ -1,4 +1,9 @@
 mock_provider "azurerm" {
+  mock_data "azurerm_resource_group" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg"
+    }
+  }
   mock_resource "azurerm_virtual_network" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/virtualNetworks/test"
@@ -6,6 +11,7 @@ mock_provider "azurerm" {
   }
 }
 mock_provider "random" {}
+mock_provider "azapi" {}
 mock_provider "tls" {}
 mock_provider "cloudinit" {}
 

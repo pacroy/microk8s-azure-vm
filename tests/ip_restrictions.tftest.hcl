@@ -1,10 +1,16 @@
 mock_provider "azurerm" {
+  mock_data "azurerm_resource_group" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg"
+    }
+  }
   mock_resource "azurerm_virtual_network" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/virtualNetworks/test"
     }
   }
 }
+mock_provider "azapi" {}
 mock_provider "random" {}
 mock_provider "tls" {}
 mock_provider "cloudinit" {}
@@ -21,8 +27,9 @@ run "defaults" {
 
   assert {
     condition = (
-      length(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule) == 0 &&
-      azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Detection" &&
+      length(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules) == 0 &&
+      azapi_resource.frontdoor_firewall_policy[0].body.properties.policySettings.mode == "Detection" &&
+      one(azapi_resource.frontdoor_firewall_policy[0].body.properties.managedRules.managedRuleSets).ruleSetType == "Microsoft_DefaultRuleSet" &&
       one([for r in azurerm_network_security_group.default.security_rule : r if r.name == "AllowControlFromAzureCloud"]).source_address_prefix == "AzureCloud" &&
       length([for r in azurerm_network_security_group.default.security_rule : r if r.name == "DenyOtherControl"]) == 0
     )
@@ -42,12 +49,12 @@ run "restricted" {
 
   assert {
     condition = (
-      one(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule).action == "Block" &&
-      one(one(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule).match_condition).match_variable == "SocketAddr" &&
-      one(one(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule).match_condition).operator == "IPMatch" &&
-      one(one(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule).match_condition).negation_condition &&
-      length(one(one(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule).match_condition).match_values) == 3 &&
-      length(azurerm_cdn_frontdoor_firewall_policy.main[0].managed_rule) == 1
+      one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).action == "Block" &&
+      one(one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions).matchVariable == "SocketAddr" &&
+      one(one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions).operator == "IPMatch" &&
+      one(one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions).negateCondition &&
+      length(one(one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions).matchValue) == 3 &&
+      length(azapi_resource.frontdoor_firewall_policy[0].body.properties.managedRules.managedRuleSets) == 1
     )
     error_message = "The WAF must block nonmatching socket IPs while retaining managed rules."
   }
@@ -63,17 +70,49 @@ run "restricted" {
   }
 }
 
-run "frontdoor_disabled" {
+run "availability_test_exemption" {
   command = plan
   variables {
-    enable_frontdoor            = false
-    retain_public_web           = true
-    frontdoor_allowed_ip_ranges = ["192.0.2.0/24"]
-    control_access_ip_ranges    = ["203.0.113.1"]
+    frontdoor_allowed_ip_ranges                       = ["192.0.2.0/24"]
+    frontdoor_allow_application_insights_availability = true
+    waf_mode                                          = "Prevention"
   }
   assert {
     condition = (
-      length(azurerm_cdn_frontdoor_firewall_policy.main) == 0 &&
+      one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).priority == 1 &&
+      one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).action == "Block" &&
+      length(one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions) == 2 &&
+      alltrue([for c in one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions : c.matchVariable == "SocketAddr" && c.negateCondition]) &&
+      one([for c in one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions : c if c.operator == "ServiceTagMatch"]).matchValue == ["ApplicationInsightsAvailability"] &&
+      one(azapi_resource.frontdoor_firewall_policy[0].body.properties.managedRules.managedRuleSets).ruleSetAction == "Block"
+    )
+    error_message = "The IP block must exempt the service tag without adding an Allow rule or removing managed protections."
+  }
+}
+
+run "availability_without_ip_restrictions" {
+  command = plan
+  variables {
+    frontdoor_allow_application_insights_availability = true
+  }
+  assert {
+    condition     = length(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules) == 0
+    error_message = "The availability option must not add a rule when IP restrictions are disabled."
+  }
+}
+
+run "frontdoor_disabled" {
+  command = plan
+  variables {
+    enable_frontdoor                                  = false
+    retain_public_web                                 = true
+    frontdoor_allowed_ip_ranges                       = ["192.0.2.0/24"]
+    control_access_ip_ranges                          = ["203.0.113.1"]
+    frontdoor_allow_application_insights_availability = true
+  }
+  assert {
+    condition = (
+      length(azapi_resource.frontdoor_firewall_policy) == 0 &&
       one([for r in azurerm_network_security_group.default.security_rule : r if r.name == "AllowHTTPsFromInternet"]).source_address_prefix == "Internet" &&
       one([for r in azurerm_network_security_group.default.security_rule : r if r.name == "AllowControlFromAzureCloud"]).source_address_prefix == "203.0.113.1"
     )
@@ -127,8 +166,29 @@ run "maximum_frontdoor_ranges" {
     frontdoor_allowed_ip_ranges = [for i in range(600) : "10.${floor(i / 256)}.${i % 256}.0/24"]
   }
   assert {
-    condition     = length(one(one(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule).match_condition).match_values) == 600
+    condition     = length(one(one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions).matchValue) == 600
     error_message = "The maximum supported WAF list must be accepted."
+  }
+}
+
+run "availability_tag_match_value_limit" {
+  command = plan
+  variables {
+    frontdoor_allowed_ip_ranges                       = [for i in range(600) : "10.${floor(i / 256)}.${i % 256}.0/24"]
+    frontdoor_allow_application_insights_availability = true
+  }
+  expect_failures = [var.frontdoor_allowed_ip_ranges]
+}
+
+run "availability_tag_maximum_ip_ranges" {
+  command = plan
+  variables {
+    frontdoor_allowed_ip_ranges                       = [for i in range(599) : "10.${floor(i / 256)}.${i % 256}.0/24"]
+    frontdoor_allow_application_insights_availability = true
+  }
+  assert {
+    condition     = length(one([for c in one(azapi_resource.frontdoor_firewall_policy[0].body.properties.customRules.rules).matchConditions : c if c.operator == "IPMatch"]).matchValue) == 599
+    error_message = "The maximum IP list must be accepted with the availability tag."
   }
 }
 
