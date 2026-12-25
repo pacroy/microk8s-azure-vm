@@ -52,6 +52,10 @@ jobs:
         shell: bash
         run: |
           terraform validate
+      - name: Test IP restrictions
+        shell: bash
+        run: |
+          terraform test -filter=tests/ip_restrictions.tftest.hcl
       - name: Test Front Door transitions and installer
         shell: bash
         run: |
