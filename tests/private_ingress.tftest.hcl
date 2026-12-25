@@ -459,6 +459,18 @@ run "transition_enabled" {
   }
 }
 
+run "enable_restrictions_plan" {
+  command   = plan
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web           = true
+    frontdoor_route_enabled     = true
+    frontdoor_allowed_ip_ranges = ["192.0.2.0/24"]
+    control_access_ip_ranges    = ["192.0.2.0/24"]
+  }
+}
+
 run "transition_disable_plan" {
   command   = plan
   state_key = "frontdoor_transition"

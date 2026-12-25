@@ -129,6 +129,25 @@ resource "azurerm_cdn_frontdoor_firewall_policy" "main" {
   enabled             = true
   mode                = var.waf_mode
 
+  dynamic "custom_rule" {
+    for_each = length(var.frontdoor_allowed_ip_ranges) == 0 ? [] : [1]
+
+    content {
+      name     = "BlockOutsideAllowedIPs"
+      enabled  = true
+      priority = 1
+      type     = "MatchRule"
+      action   = "Block"
+
+      match_condition {
+        match_variable     = "SocketAddr"
+        operator           = "IPMatch"
+        negation_condition = true
+        match_values       = var.frontdoor_allowed_ip_ranges
+      }
+    }
+  }
+
   managed_rule {
     type    = "Microsoft_DefaultRuleSet"
     version = "2.1"

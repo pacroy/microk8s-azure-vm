@@ -9,7 +9,7 @@ This [Terraform](https://www.terraform.io/) project deploys and configures a sin
 The following resources will be created:
 
 - A virtual network with one `default` subnet associated with a network security group that allow:
-  - Incoming SSH (randomized VM port) and kubectl (port 16443) traffic from AzureCloud
+  - Incoming SSH (randomized VM port) and kubectl (port 16443) traffic from AzureCloud by default, or configured IPv4 ranges
   - Incoming HTTPS traffic to the NGINX ingress NodePort from the Private Link Service NAT subnet and Azure load-balancer probes
   - No other inbound traffic to the ingress NodePorts, unless the direct public web option is enabled
 - A Linux virtual machine (Ubuntu 24.04 LTS) deployed in the `default` subnet.
@@ -96,6 +96,8 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | frontdoor_log_retention_days | Optional workspace retention in days; defaults to 30. |
     | retain_public_web | Enables direct public HTTP/HTTPS, bypassing WAF; required when Front Door is disabled. |
     | http_access_rules | Optional named IP ranges for the direct public web path. |
+    | frontdoor_allowed_ip_ranges | Optional IP addresses/CIDRs allowed through the Front Door WAF; empty disables the IP rule. |
+    | control_access_ip_ranges | SSH and Kubernetes API sources; defaults to `["AzureCloud"]`. |
 
     Existing Terraform Cloud workspaces must set `application_hostname` as a
     Terraform variable before planning this configuration, including
@@ -191,7 +193,7 @@ Use this method if you use your personal credential to log in Azure.
 
 ### C. Configure and Connect
 
-Run SSH, SCP, and kubectl from a host in AzureCloud; other Internet sources cannot access the control ports.
+Run SSH, SCP, and kubectl from a host in AzureCloud by default; other Internet sources cannot access the control ports. See [IP access restrictions](#ip-access-restrictions) to configure different sources.
 
 1. Once apply completed, create SSH key file as you need this to SSH into the VM.
 
@@ -564,6 +566,50 @@ resource-group change, or deleting its resource group can also delete the
 workspace and eventually its data. Review every plan and preserve/export data
 before any such operation.
 
+### IP access restrictions
+
+The following optional Terraform variables configure separate paths:
+
+```hcl
+frontdoor_allowed_ip_ranges = ["192.0.2.0/24", "2001:db8::/32"]
+control_access_ip_ranges    = ["192.0.2.0/24", "198.51.100.10"]
+```
+
+Replace these examples with your actual client networks. An empty
+`frontdoor_allowed_ip_ranges` (the default) adds no IP rule. Otherwise, a
+single WAF custom rule blocks requests whose **socket source IP** is outside
+the combined list. It accepts up to 600 non-overlapping IPv4/IPv6 addresses
+or CIDRs, not service tags. A client behind a proxy is identified by the
+proxy's source IP, not an `X-Forwarded-For` header. Allowed requests continue
+through managed WAF rules.
+
+The policy's default `waf_mode="Detection"` **only logs** matches, including
+this IP rule; it does not restrict traffic. Blocking requires
+`waf_mode="Prevention"` and an enabled Front Door route and WAF association.
+Prevention also enables blocking by the managed rules. Review logs and tune
+false positives before switching modes. Verify both allowed and denied clients
+after propagation. If Front Door is disabled, this list has no effect.
+The direct public path, if enabled, bypasses WAF entirely; restrict it separately
+with `http_access_rules` or disable `retain_public_web`.
+
+`control_access_ip_ranges` defaults to `["AzureCloud"]`, preserving the existing
+NSG behavior, including Azure's default virtual-network and load-balancer
+allowances. To restrict control access instead, provide a non-empty list of up
+to 6000 IPv4 addresses/CIDRs. AzureCloud cannot be combined with addresses;
+the custom list replaces it. The NSG denies other sources to the SSH VM port
+and port 16443, including virtual-network sources, while retaining the Azure
+load balancer's SSH health probe. The public load balancer's randomized SSH
+and kubectl ports still forward to those VM ports. This is independent of
+Front Door and HTTP rules.
+
+Before changing control access, include the public IPv4 of your management
+host or VPN and any required internal clients. Review the plan, keep an
+existing session or another Azure recovery method available, and verify SSH
+and kubectl from the intended network before disconnecting. Test a disallowed
+source too. Reverting to `["AzureCloud"]` restores the default NSG behavior.
+Review every deployment plan for unexpected VM, disk, public IP, or other
+resource replacement before applying.
+
 ### E. Use direct public access without Front Door
 
 `enable_frontdoor` defaults to `true`, preserving the existing Front Door
@@ -831,7 +877,7 @@ Afterward verify the Private Link connection and origin health before cutover.
 
 ### NSG inbound rules
 
-The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access is now limited to AzureCloud.
+The `ip_address`, `ip_address_list`, and `allow_kubectl_from_azurecloud` inputs and `ip_address` output have been removed. Public control access defaults to AzureCloud; use `control_access_ip_ranges` to select other sources.
 The ingress NodePorts now deny other inbound sources, including the default
 virtual-network allowance. `http_access_rules` is used only when the direct public
 `retain_public_web` migration option is enabled.

@@ -37,6 +37,12 @@ class FrontDoorTransitionTest(unittest.TestCase):
                     for resource in event["test_plan"]["resource_changes"]
                 }
 
+        changes = plans["enable_restrictions_plan"]
+        for address in ("azurerm_linux_virtual_machine.main", "azurerm_public_ip.main"):
+            self.assertEqual(changes.get(address), ["no-op"], address)
+        self.assertEqual(changes["azurerm_network_security_group.default"], ["update"])
+        self.assertEqual(changes["azurerm_cdn_frontdoor_firewall_policy.main[0]"], ["update"])
+
         for run, frontdoor_action in (
             ("transition_disable_plan", "delete"),
             ("transition_reenable_plan", "create"),
@@ -50,6 +56,7 @@ class FrontDoorTransitionTest(unittest.TestCase):
                     "azurerm_private_link_service.ingress",
                 ):
                     self.assertEqual(plan.get(address), ["no-op"], address)
+
                 self.assertEqual(
                     plan.get("azurerm_cdn_frontdoor_profile.main[0]"),
                     [frontdoor_action],

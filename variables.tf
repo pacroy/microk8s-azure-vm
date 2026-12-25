@@ -23,12 +23,69 @@ variable "http_access_rules" {
       alltrue([for rule in var.http_access_rules : try(
         can(regex("^[A-Za-z0-9]([A-Za-z0-9_.-]{0,78}[A-Za-z0-9_])?$", rule.name)) &&
         !contains(["allowcontrolfromazurecloud", "allowprivatelinkingress", "allowingresshealthprobe", "denyotherwebingress"], lower(rule.name)) &&
+        ((length(var.control_access_ip_ranges) == 1 && var.control_access_ip_ranges[0] == "AzureCloud") ||
+        !contains(["allowcontrolhealthprobe", "denyothercontrol"], lower(rule.name))) &&
         length(rule.source_ip_ranges) > 0 &&
         alltrue([for range in rule.source_ip_ranges : length(trimspace(range)) > 0]),
         false
       )])
     )
     error_message = "HTTP/HTTPS rules must have unique valid names and at least one non-empty source IP range."
+  }
+}
+
+variable "frontdoor_allowed_ip_ranges" {
+  description = "Client socket IP addresses or CIDRs allowed by Front Door WAF. Empty disables the IP rule. Prevention mode is required to block."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(var.frontdoor_allowed_ip_ranges) <= 600 && alltrue([
+      for ip in var.frontdoor_allowed_ip_ranges : try(
+        ip == trimspace(ip) && can(cidrhost(strcontains(ip, "/") ? ip : "${ip}/${strcontains(ip, ":") ? 128 : 32}", 0)),
+        false
+      )
+    ])
+    error_message = "frontdoor_allowed_ip_ranges must contain at most 600 valid IP addresses or CIDRs, without service tags or whitespace."
+  }
+
+  validation {
+    condition = length(var.frontdoor_allowed_ip_ranges) > 600 ? true : alltrue([
+      for ranges in [[
+        for ip in var.frontdoor_allowed_ip_ranges : try(
+          "${cidrhost(strcontains(ip, "/") ? ip : "${ip}/${strcontains(ip, ":") ? 128 : 32}", 0)}/${strcontains(ip, "/") ? tonumber(split("/", ip)[1]) : strcontains(ip, ":") ? 128 : 32}",
+          ""
+        )
+        ]] : length(distinct(ranges)) == length(ranges) && alltrue([
+        for range_set in [toset(ranges)] : alltrue(flatten([
+          for ip in ranges : [
+            for prefix in range(try(tonumber(split("/", ip)[1]), 0)) :
+            !contains(range_set, "${cidrhost("${split("/", ip)[0]}/${prefix}", 0)}/${prefix}")
+          ]
+        ]))
+      ])
+    ])
+    error_message = "frontdoor_allowed_ip_ranges must not contain duplicate or overlapping addresses or CIDRs."
+  }
+}
+
+variable "control_access_ip_ranges" {
+  description = "Sources allowed to SSH and the Kubernetes API: AzureCloud alone, or a non-empty list of IPv4 addresses/CIDRs."
+  type        = list(string)
+  default     = ["AzureCloud"]
+  nullable    = false
+
+  validation {
+    condition = length(var.control_access_ip_ranges) > 0 && length(var.control_access_ip_ranges) <= 6000 && (
+      (length(var.control_access_ip_ranges) == 1 && try(var.control_access_ip_ranges[0] == "AzureCloud", false)) ||
+      alltrue([for ip in var.control_access_ip_ranges : try(
+        ip == trimspace(ip) && !strcontains(ip, ":") &&
+        can(cidrhost(strcontains(ip, "/") ? ip : "${ip}/32", 0)),
+        false
+      )])
+    )
+    error_message = "control_access_ip_ranges must be AzureCloud alone or 1 to 6000 IPv4 addresses or CIDRs."
   }
 }
 

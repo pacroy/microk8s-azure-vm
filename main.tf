@@ -9,10 +9,43 @@ resource "azurerm_network_security_group" "default" {
     direction                  = "Inbound"
     access                     = "Allow"
     protocol                   = "Tcp"
-    source_address_prefix      = "AzureCloud"
+    source_address_prefix      = length(var.control_access_ip_ranges) == 1 ? var.control_access_ip_ranges[0] : null
+    source_address_prefixes    = length(var.control_access_ip_ranges) == 1 ? null : var.control_access_ip_ranges
     source_port_range          = "*"
     destination_address_prefix = "*"
     destination_port_ranges    = [local.ssh_vm_port, "16443"]
+  }
+
+  dynamic "security_rule" {
+    for_each = length(var.control_access_ip_ranges) == 1 && try(var.control_access_ip_ranges[0] == "AzureCloud", false) ? [] : [1]
+
+    content {
+      name                       = "AllowControlHealthProbe"
+      priority                   = 125
+      direction                  = "Inbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_address_prefix      = "AzureLoadBalancer"
+      source_port_range          = "*"
+      destination_address_prefix = "*"
+      destination_port_ranges    = [local.ssh_vm_port]
+    }
+  }
+
+  dynamic "security_rule" {
+    for_each = length(var.control_access_ip_ranges) == 1 && try(var.control_access_ip_ranges[0] == "AzureCloud", false) ? [] : [1]
+
+    content {
+      name                       = "DenyOtherControl"
+      priority                   = 130
+      direction                  = "Inbound"
+      access                     = "Deny"
+      protocol                   = "Tcp"
+      source_address_prefix      = "*"
+      source_port_range          = "*"
+      destination_address_prefix = "*"
+      destination_port_ranges    = [local.ssh_vm_port, "16443"]
+    }
   }
 
   security_rule {
