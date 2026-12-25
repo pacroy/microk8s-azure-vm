@@ -487,10 +487,16 @@ workspace roles. The Terraform state can contain workspace shared keys, so
 protect access to it as well.
 
 Once the route, domain, certificate and origin are ready, send an unauthenticated
-request to a safe public path:
+request to a safe public path. Replace the example hostname with
+`application_hostname`. This reaches Front Door even before the DNS cutover
+while preserving the application hostname for TLS and the HTTP Host header:
 
 ```sh
-curl -sS -D - -o /dev/null https://YOUR_HOSTNAME/status
+APP_HOSTNAME="wiki.example.com"
+FRONTDOOR_HOSTNAME="$(terraform output -raw frontdoor_hostname)"
+curl -sS -D - -o /dev/null \
+  --connect-to "${APP_HOSTNAME}:443:${FRONTDOOR_HOSTNAME}:443" \
+  "https://${APP_HOSTNAME}/status"
 ```
 
 Do not send credentials or secrets. Note the
