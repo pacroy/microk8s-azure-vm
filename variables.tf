@@ -51,6 +51,37 @@ variable "enable_frontdoor" {
   }
 }
 
+variable "enable_frontdoor_logging" {
+  description = "Send Front Door access and WAF logs to the dedicated Log Analytics workspace when Front Door is enabled."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "retain_frontdoor_log_workspace" {
+  description = "Manage the dedicated log workspace independently of Front Door; setting false plans its deletion and loss of retained logs."
+  type        = bool
+  default     = true
+  nullable    = false
+
+  validation {
+    condition     = var.retain_frontdoor_log_workspace || !var.enable_frontdoor || !var.enable_frontdoor_logging
+    error_message = "The log workspace is required when both Front Door and its logging are enabled."
+  }
+}
+
+variable "frontdoor_log_retention_days" {
+  description = "Log Analytics workspace default retention in days."
+  type        = number
+  default     = 30
+  nullable    = false
+
+  validation {
+    condition     = var.frontdoor_log_retention_days == floor(var.frontdoor_log_retention_days) && var.frontdoor_log_retention_days >= 30 && var.frontdoor_log_retention_days <= 730
+    error_message = "frontdoor_log_retention_days must be a whole number between 30 and 730."
+  }
+}
+
 variable "application_hostname" {
   description = "Public application hostname used for Front Door and the origin certificate."
   type        = string

@@ -9,6 +9,11 @@ mock_provider "azurerm" {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test"
     }
   }
+  mock_resource "azurerm_log_analytics_workspace" {
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.OperationalInsights/workspaces/law-test"
+    }
+  }
   mock_resource "azurerm_cdn_frontdoor_endpoint" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test-rg/providers/Microsoft.Cdn/profiles/afd-test/afdEndpoints/afd-abcdefg"
@@ -187,6 +192,78 @@ run "private_by_default" {
     )
     error_message = "Front Door must start in Detection mode, validate the application origin and defer the route."
   }
+
+}
+
+run "logging_defaults" {
+  command   = apply
+  state_key = "logging_defaults"
+
+  assert {
+    condition = (
+      azurerm_log_analytics_workspace.frontdoor[0].sku == "PerGB2018" &&
+      azurerm_log_analytics_workspace.frontdoor[0].retention_in_days == 30 &&
+      azurerm_log_analytics_workspace.frontdoor[0].daily_quota_gb == null &&
+      output.frontdoor_log_workspace_id == azurerm_log_analytics_workspace.frontdoor[0].id &&
+      output.frontdoor_log_workspace_name == azurerm_log_analytics_workspace.frontdoor[0].name &&
+      azurerm_monitor_diagnostic_setting.frontdoor[0].target_resource_id == azurerm_cdn_frontdoor_profile.main[0].id &&
+      azurerm_monitor_diagnostic_setting.frontdoor[0].log_analytics_workspace_id == output.frontdoor_log_workspace_id &&
+      azurerm_monitor_diagnostic_setting.frontdoor[0].log_analytics_destination_type == "AzureDiagnostics" &&
+      azurerm_monitor_diagnostic_setting.frontdoor[0].storage_account_id == null &&
+      azurerm_monitor_diagnostic_setting.frontdoor[0].eventhub_authorization_rule_id == null &&
+      toset([for log in azurerm_monitor_diagnostic_setting.frontdoor[0].enabled_log : log.category]) == toset(["FrontDoorAccessLog", "FrontDoorWebApplicationFirewallLog"]) &&
+      length(azurerm_monitor_diagnostic_setting.frontdoor[0].enabled_metric) == 0
+    )
+    error_message = "Default diagnostics must send only access and WAF logs to the retained pay-as-you-go workspace."
+  }
+}
+
+run "logging_disabled" {
+  command = plan
+
+  variables {
+    enable_frontdoor_logging     = false
+    frontdoor_log_retention_days = 60
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_diagnostic_setting.frontdoor) == 0 && azurerm_log_analytics_workspace.frontdoor[0].retention_in_days == 60
+    error_message = "Disabling logging must retain the workspace and honor retention."
+  }
+}
+
+run "workspace_required_for_logging" {
+  command = plan
+
+  variables {
+    retain_frontdoor_log_workspace = false
+  }
+
+  expect_failures = [var.retain_frontdoor_log_workspace]
+}
+
+run "invalid_retention" {
+  command = plan
+
+  variables {
+    frontdoor_log_retention_days = 29
+  }
+
+  expect_failures = [var.frontdoor_log_retention_days]
+}
+
+run "workspace_explicitly_disabled" {
+  command = plan
+
+  variables {
+    enable_frontdoor_logging       = false
+    retain_frontdoor_log_workspace = false
+  }
+
+  assert {
+    condition     = length(azurerm_log_analytics_workspace.frontdoor) == 0 && length(azurerm_monitor_diagnostic_setting.frontdoor) == 0 && output.frontdoor_log_workspace_id == null
+    error_message = "Explicitly retiring the workspace must remove its output and diagnostics."
+  }
 }
 
 run "private_link_region_override" {
@@ -339,6 +416,8 @@ run "direct_public_mode" {
       length(azurerm_cdn_frontdoor_security_policy.main) == 0 &&
       length(azurerm_cdn_frontdoor_route.main) == 0 &&
       length(azurerm_cdn_frontdoor_custom_domain_association.main) == 0 &&
+      length(azurerm_monitor_diagnostic_setting.frontdoor) == 0 &&
+      length(azurerm_log_analytics_workspace.frontdoor) == 1 &&
       output.frontdoor_hostname == null &&
       output.frontdoor_domain_validation_token == null &&
       length(azurerm_lb_rule.http) == 1 &&
@@ -429,5 +508,50 @@ run "transition_reenabled" {
   variables {
     retain_public_web       = true
     frontdoor_route_enabled = false
+  }
+}
+
+run "logging_disable_plan" {
+  command   = plan
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web        = true
+    enable_frontdoor_logging = false
+  }
+}
+
+run "logging_disabled_apply" {
+  command   = apply
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web        = true
+    enable_frontdoor_logging = false
+  }
+}
+
+run "logging_reenable_plan" {
+  command   = plan
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web = true
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_diagnostic_setting.frontdoor) == 1 && length(azurerm_log_analytics_workspace.frontdoor) == 1
+    error_message = "Re-enabling logging must reconnect the retained workspace."
+  }
+}
+
+run "workspace_retire_plan" {
+  command   = plan
+  state_key = "frontdoor_transition"
+
+  variables {
+    retain_public_web              = true
+    enable_frontdoor_logging       = false
+    retain_frontdoor_log_workspace = false
   }
 }
