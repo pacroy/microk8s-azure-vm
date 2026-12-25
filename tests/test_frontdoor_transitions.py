@@ -54,6 +54,37 @@ class FrontDoorTransitionTest(unittest.TestCase):
                     plan.get("azurerm_cdn_frontdoor_profile.main[0]"),
                     [frontdoor_action],
                 )
+                self.assertEqual(
+                    plan.get("azurerm_monitor_diagnostic_setting.frontdoor[0]"),
+                    [frontdoor_action],
+                )
+                self.assertEqual(
+                    plan.get("azurerm_log_analytics_workspace.frontdoor[0]"),
+                    ["no-op"],
+                )
+
+        for run, diagnostic_action, workspace_action in (
+            ("logging_disable_plan", "delete", "no-op"),
+            ("logging_reenable_plan", "create", "no-op"),
+            ("workspace_retire_plan", None, "delete"),
+        ):
+            with self.subTest(run=run):
+                plan = plans[run]
+                if diagnostic_action:
+                    self.assertEqual(
+                        plan.get("azurerm_monitor_diagnostic_setting.frontdoor[0]"),
+                        [diagnostic_action],
+                    )
+                self.assertEqual(
+                    plan.get("azurerm_log_analytics_workspace.frontdoor[0]"),
+                    [workspace_action],
+                )
+                for address in (
+                    "azurerm_linux_virtual_machine.main",
+                    "azurerm_public_ip.main",
+                    "azurerm_cdn_frontdoor_profile.main[0]",
+                ):
+                    self.assertEqual(plan.get(address), ["no-op"], address)
 
 
 if __name__ == "__main__":

@@ -91,6 +91,9 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | frontdoor_private_link_location | Optional supported Front Door Private Link region. Defaults to `southeastasia`. |
     | dns01_azure | Azure DNS identifiers and Kubernetes Secret reference for DNS-01; see the cutover instructions. |
     | enable_frontdoor | Optional; defaults to `true`. Set `false` to remove Front Door and its WAF. |
+    | enable_frontdoor_logging | Optional; defaults to `true` for access and WAF logs. |
+    | retain_frontdoor_log_workspace | Optional; defaults to `true` independently of Front Door. Setting `false` deletes the workspace. |
+    | frontdoor_log_retention_days | Optional workspace retention in days; defaults to 30. |
     | retain_public_web | Enables direct public HTTP/HTTPS, bypassing WAF; required when Front Door is disabled. |
     | http_access_rules | Optional named IP ranges for the direct public web path. |
 
@@ -343,9 +346,9 @@ provisioning or changing application traffic.
 1. Configure Terraform with `frontdoor_route_enabled=false`,
    `frontdoor_health_probe_path="/status"` for BookStack, and
    `waf_mode="Detection"`, then apply. The initial WAF policy uses Microsoft
-   Default Rule Set 2.1. Enable Front Door WAF diagnostic logs to a suitable
-   destination, with appropriate retention and access controls, before
-   testing. For an existing deployment, set `retain_public_web=true` on the
+   Default Rule Set 2.1. Front Door access and WAF logs are enabled by default;
+   review [logging and WAF evaluation](#front-door-logging-and-waf-evaluation)
+   before testing. For an existing deployment, set `retain_public_web=true` on the
    first apply only if needed to preserve its old public web path during
    migration. That direct path bypasses WAF; constrain it with
    `http_access_rules`. If enabled with no rules, HTTP and HTTPS are open to
@@ -443,6 +446,117 @@ verified. If needed, restore the previous traffic record. Re-enabling
 `retain_public_web` restores a direct public path that bypasses WAF; restrict
 it with `http_access_rules` (an empty list allows all Internet sources) and
 disable it again as soon as the rollback is complete.
+
+#### Front Door logging and WAF evaluation
+
+Terraform creates a dedicated Log Analytics workspace in the existing resource
+group, even in direct-access mode, independently of the Front Door profile.
+The default `PerGB2018` pay-as-you-go workspace has 30-day retention; set
+`frontdoor_log_retention_days` to a whole number from 30 to 730 to change it.
+With `enable_frontdoor=true` and `enable_frontdoor_logging=true` (the defaults),
+the profile diagnostic setting sends only `FrontDoorAccessLog` and
+`FrontDoorWebApplicationFirewallLog` to `AzureDiagnostics`. No health-probe
+logs, metric exports, extra destinations, sampling, daily cap, or long-term
+retention are configured. The workspace ID and name are available as
+`frontdoor_log_workspace_id` and `frontdoor_log_workspace_name` outputs.
+Ensure the Terraform identity can create the workspace and diagnostic setting.
+
+**Cost and privacy:** Front Door log export, Log Analytics ingestion and
+extended retention can incur charges; query, search and other Azure Monitor
+features can also have charges. Actual charges depend on volume, region,
+subscription and pricing; no fixed free allowance or exact bill is guaranteed.
+Azure includes 31 days of Analytics retention in ingestion pricing, so reducing
+retention below 31 days does not reduce that cost. A 30-day setting can retain
+data for 31 days; see [retention](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-retention-configure)
+for strict 30-day deletion. Choose retention for operational and legal needs.
+The [Front Door resource log reference](https://learn.microsoft.com/en-us/azure/frontdoor/monitor-front-door-reference#resource-logs)
+lists these categories as `AzureDiagnostics` and does not support the Basic
+log plan; this configuration uses Analytics, not Basic or Auxiliary.
+Inspect workspace **Usage and estimated costs** and Azure Cost Management for
+actual usage and charges, and configure budget alerts separately if desired.
+An optional [daily cap](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/daily-cap)
+can stop collection until reset, creating security-monitoring blind spots;
+none is set by default.
+
+Logs can contain client IP addresses, complete request URLs and WAF match
+details in plaintext. Avoid credentials or sensitive data in URLs and test
+requests; limit workspace and log access using Azure RBAC, and handle exports,
+retention and access according to your privacy policy. Resource-context
+permissions can also grant access to related logs; review both resource and
+workspace roles. The Terraform state can contain workspace shared keys, so
+protect access to it as well.
+
+Once the route, domain, certificate and origin are ready, send an unauthenticated
+request to a safe public path:
+
+```sh
+curl -sS -D - -o /dev/null https://YOUR_HOSTNAME/status
+```
+
+Do not send credentials or secrets. Note the
+`X-Azure-Ref` response header. In the workspace's **Logs** page, run the
+following queries after allowing for ingestion delay. The table appears only
+after data arrives; an ordinary request need not trigger a WAF event. For a
+WAF event, use an approved, non-sensitive test request known to match a rule
+in your policy; do not assume one request proves all rules work.
+
+```kusto
+AzureDiagnostics
+| where TimeGenerated > ago(24h)
+| where ResourceProvider == "MICROSOFT.CDN"
+| where Category == "FrontDoorAccessLog"
+| project TimeGenerated, requestUri_s = column_ifexists("requestUri_s", ""), httpStatusCode_d = column_ifexists("httpStatusCode_d", real(null)), trackingReference_s = column_ifexists("trackingReference_s", "")
+| order by TimeGenerated desc
+```
+
+```kusto
+AzureDiagnostics
+| where TimeGenerated > ago(24h)
+| where ResourceProvider == "MICROSOFT.CDN"
+| where Category == "FrontDoorWebApplicationFirewallLog"
+| project TimeGenerated, policyMode_s = column_ifexists("policyMode_s", ""), action_s = column_ifexists("action_s", ""), ruleName_s = column_ifexists("ruleName_s", ""), requestUri_s = column_ifexists("requestUri_s", ""), trackingReference_s = column_ifexists("trackingReference_s", "")
+| order by TimeGenerated desc
+```
+
+To correlate a request, add
+`| where trackingReference_s == "YOUR_X_AZURE_REF"` after `project` in
+either query; compare both categories using the same reference. Rule names
+include the rule set and rule ID. For details, inspect an individual WAF
+record in the portal. Column availability varies as the table is populated;
+if a column is missing, inspect the raw records, including `AdditionalFields`.
+Scope queries to the relevant profile when the workspace contains other data.
+See Microsoft's [WAF log schema and actions](https://learn.microsoft.com/en-us/azure/web-application-firewall/afds/waf-front-door-monitor).
+
+Review rule names, actions, policy mode and correlated legitimate requests,
+especially matches from representative application workflows. Detection mode
+logs matches **without blocking**: do not interpret a Detection-mode `Block`
+action as an actual blocked request. `AnomalyScoring`/`logandscore` is a
+contribution to a score, not by itself a final block; multiple entries can
+refer to one request. In Prevention, inspect the final actions and policy mode
+to identify actual blocks. Investigate false positives and tune rules or
+exclusions before changing `waf_mode` to `Prevention`, then verify application
+behavior and actual WAF actions again.
+
+**Lifecycle:** Set `enable_frontdoor_logging=false` to stop new collection;
+the workspace and existing data remain. Setting `enable_frontdoor=false` also
+removes the diagnostic setting, but retains the workspace and data. Re-enable
+Front Door and logging to reattach diagnostics to the new profile and resume
+collection; the disabled interval has no collected events. Retained data
+expires according to retention and may continue to incur charges.
+
+To deliberately retire the workspace and its data, first disable logging
+(or Front Door), then set `retain_frontdoor_log_workspace=false`. Review the
+plan for the workspace deletion and any unrelated changes before applying.
+On a fresh direct-only deployment, this setting also avoids creating the
+workspace. The AzureRM provider's default is soft deletion: Azure normally
+allows recovery for 14 days, after which data is permanently lost; see
+[workspace deletion and recovery](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/delete-workspace).
+Do not rely on recovery as a backup. Re-enabling management may recover a
+soft-deleted workspace or create an empty one depending on Azure state.
+A full `terraform destroy`, replacing the workspace due to a name, location or
+resource-group change, or deleting its resource group can also delete the
+workspace and eventually its data. Review every plan and preserve/export data
+before any such operation.
 
 ### E. Use direct public access without Front Door
 

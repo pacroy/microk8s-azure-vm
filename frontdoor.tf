@@ -38,6 +38,33 @@ resource "azurerm_cdn_frontdoor_profile" "main" {
   depends_on = [azurerm_private_link_service.ingress]
 }
 
+resource "azurerm_log_analytics_workspace" "frontdoor" {
+  count = var.retain_frontdoor_log_workspace ? 1 : 0
+
+  name                = "law-${local.suffix}"
+  resource_group_name = local.resource_group_name
+  location            = local.location
+  sku                 = "PerGB2018"
+  retention_in_days   = var.frontdoor_log_retention_days
+}
+
+resource "azurerm_monitor_diagnostic_setting" "frontdoor" {
+  count = var.enable_frontdoor && var.enable_frontdoor_logging && var.retain_frontdoor_log_workspace ? 1 : 0
+
+  name                           = "frontdoor-logs"
+  target_resource_id             = azurerm_cdn_frontdoor_profile.main[0].id
+  log_analytics_workspace_id     = azurerm_log_analytics_workspace.frontdoor[0].id
+  log_analytics_destination_type = "AzureDiagnostics"
+
+  enabled_log {
+    category = "FrontDoorAccessLog"
+  }
+
+  enabled_log {
+    category = "FrontDoorWebApplicationFirewallLog"
+  }
+}
+
 resource "azurerm_cdn_frontdoor_endpoint" "main" {
   count = var.enable_frontdoor ? 1 : 0
 

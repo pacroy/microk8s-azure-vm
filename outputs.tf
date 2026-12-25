@@ -72,6 +72,16 @@ output "frontdoor_domain_validation_token" {
   value = var.enable_frontdoor ? azurerm_cdn_frontdoor_custom_domain.main[0].validation_token : null
 }
 
+output "frontdoor_log_workspace_id" {
+  description = "ID of the independently retained Front Door Log Analytics workspace, if managed."
+  value       = try(azurerm_log_analytics_workspace.frontdoor[0].id, null)
+}
+
+output "frontdoor_log_workspace_name" {
+  description = "Name of the independently retained Front Door Log Analytics workspace, if managed."
+  value       = try(azurerm_log_analytics_workspace.frontdoor[0].name, null)
+}
+
 output "private_link_service_id" {
   value = azurerm_private_link_service.ingress.id
 }
