@@ -579,9 +579,9 @@ Replace these examples with your actual client networks. An empty
 `frontdoor_allowed_ip_ranges` (the default) adds no IP rule. Otherwise, a
 single WAF custom rule blocks requests whose **socket source IP** is outside
 the combined list. It accepts up to 600 non-overlapping IPv4/IPv6 addresses
-or CIDRs, not service tags. A client behind a proxy is identified by the
-proxy's source IP, not an `X-Forwarded-For` header. Allowed requests continue
-through managed WAF rules.
+or CIDRs, not IPv4-mapped IPv6 addresses or service tags. A client behind a
+proxy is identified by the proxy's source IP, not an `X-Forwarded-For` header.
+Allowed requests continue through managed WAF rules.
 
 The policy's default `waf_mode="Detection"` **only logs** matches, including
 this IP rule; it does not restrict traffic. Blocking requires
@@ -594,9 +594,13 @@ with `http_access_rules` or disable `retain_public_web`.
 
 `control_access_ip_ranges` defaults to `["AzureCloud"]`, preserving the existing
 NSG behavior, including Azure's default virtual-network and load-balancer
-allowances. To restrict control access instead, provide a non-empty list of up
-to 6000 IPv4 addresses/CIDRs. AzureCloud cannot be combined with addresses;
-the custom list replaces it. The NSG denies other sources to the SSH VM port
+allowances. To restrict control access instead, provide a non-empty list of
+IPv4 addresses/CIDRs. The NSG has a 6000-source-prefix budget; this configuration
+conservatively counts each address, CIDR, service tag, and wildcard entry.
+Reserve five entries for the other rules with custom control access, plus one
+for default public web access or one per configured HTTP source when enabled.
+AzureCloud cannot be combined with addresses; the custom list replaces it.
+The NSG denies other sources to the SSH VM port
 and port 16443, including virtual-network sources, while retaining the Azure
 load balancer's SSH health probe. The public load balancer's randomized SSH
 and kubectl ports still forward to those VM ports. This is independent of

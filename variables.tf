@@ -32,6 +32,15 @@ variable "http_access_rules" {
     )
     error_message = "HTTP/HTTPS rules must have unique valid names and at least one non-empty source IP range."
   }
+
+  validation {
+    condition = (
+      length(var.control_access_ip_ranges) + 3 +
+      (length(var.control_access_ip_ranges) == 1 && try(var.control_access_ip_ranges[0] == "AzureCloud", false) ? 0 : 2) +
+      (var.retain_public_web ? (length(var.http_access_rules) == 0 ? 1 : sum([for rule in var.http_access_rules : try(length(rule.source_ip_ranges), 0)])) : 0)
+    ) <= 6000
+    error_message = "The combined NSG source-prefix budget exceeds 6000: count control sources, active HTTP sources, and 3 fixed rules (plus 2 for custom control access)."
+  }
 }
 
 variable "frontdoor_allowed_ip_ranges" {
@@ -43,17 +52,20 @@ variable "frontdoor_allowed_ip_ranges" {
   validation {
     condition = length(var.frontdoor_allowed_ip_ranges) <= 600 && alltrue([
       for ip in var.frontdoor_allowed_ip_ranges : try(
-        ip == trimspace(ip) && can(cidrhost(strcontains(ip, "/") ? ip : "${ip}/${strcontains(ip, ":") ? 128 : 32}", 0)),
+        ip == trimspace(ip) &&
+        can(cidrhost(strcontains(ip, "/") ? ip : "${ip}/${strcontains(ip, ":") ? 128 : 32}", 0)) &&
+        (!strcontains(ip, ":") || strcontains(cidrhost("${split("/", ip)[0]}/128", 0), ":")),
         false
       )
     ])
-    error_message = "frontdoor_allowed_ip_ranges must contain at most 600 valid IP addresses or CIDRs, without service tags or whitespace."
+    error_message = "frontdoor_allowed_ip_ranges must contain at most 600 valid IP addresses or CIDRs, without mapped IPv6 addresses, service tags, or whitespace."
   }
 
   validation {
     condition = length(var.frontdoor_allowed_ip_ranges) > 600 ? true : alltrue([
       for ranges in [[
         for ip in var.frontdoor_allowed_ip_ranges : try(
+          strcontains(ip, ":") && !strcontains(cidrhost("${split("/", ip)[0]}/128", 0), ":") ? "" :
           "${cidrhost(strcontains(ip, "/") ? ip : "${ip}/${strcontains(ip, ":") ? 128 : 32}", 0)}/${strcontains(ip, "/") ? tonumber(split("/", ip)[1]) : strcontains(ip, ":") ? 128 : 32}",
           ""
         )

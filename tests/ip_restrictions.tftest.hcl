@@ -105,6 +105,22 @@ run "overlapping_ipv6_ranges" {
   expect_failures = [var.frontdoor_allowed_ip_ranges]
 }
 
+run "mapped_ipv6_address" {
+  command = plan
+  variables {
+    frontdoor_allowed_ip_ranges = ["::ffff:192.0.2.1"]
+  }
+  expect_failures = [var.frontdoor_allowed_ip_ranges]
+}
+
+run "mapped_ipv6_cidr" {
+  command = plan
+  variables {
+    frontdoor_allowed_ip_ranges = ["::ffff:c000:201/120"]
+  }
+  expect_failures = [var.frontdoor_allowed_ip_ranges]
+}
+
 run "maximum_frontdoor_ranges" {
   command = plan
   variables {
@@ -164,5 +180,39 @@ run "conflicting_web_rule_name" {
     http_access_rules        = [{ name = "DenyOtherControl", source_ip_ranges = ["192.0.2.0/24"] }]
   }
   expect_failures = [var.http_access_rules]
+}
+
+run "source_budget_at_limit" {
+  command = plan
+  variables {
+    control_access_ip_ranges = flatten([
+      for i in range(6) : [for j in range(i == 5 ? 994 : 1000) : "10.${i}.${floor(j / 256)}.${j % 256}"]
+    ])
+    retain_public_web = true
+    http_access_rules = [{ name = "Office", source_ip_ranges = ["192.0.2.0/24"] }]
+  }
+}
+
+run "source_budget_exceeded_by_web" {
+  command = plan
+  variables {
+    control_access_ip_ranges = flatten([
+      for i in range(6) : [for j in range(i == 5 ? 995 : 1000) : "10.${i}.${floor(j / 256)}.${j % 256}"]
+    ])
+    retain_public_web = true
+    http_access_rules = [{ name = "Office", source_ip_ranges = ["192.0.2.0/24"] }]
+  }
+  expect_failures = [var.http_access_rules]
+}
+
+run "source_budget_ignores_inactive_web" {
+  command = plan
+  variables {
+    control_access_ip_ranges = flatten([
+      for i in range(6) : [for j in range(i == 5 ? 995 : 1000) : "10.${i}.${floor(j / 256)}.${j % 256}"]
+    ])
+    retain_public_web = false
+    http_access_rules = [{ name = "Office", source_ip_ranges = ["192.0.2.0/24"] }]
+  }
 }
 
