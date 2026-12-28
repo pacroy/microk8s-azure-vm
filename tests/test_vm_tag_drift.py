@@ -32,7 +32,9 @@ resource "azurerm_linux_virtual_machine" "main" {
   admin_username                  = "testadmin"
   admin_password                  = "Test-Password-12345!"
   disable_password_authentication = false
-  network_interface_ids           = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/networkInterfaces/test"]
+  network_interface_ids = [
+    "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/test/providers/Microsoft.Network/networkInterfaces/test"
+  ]
   os_disk {
     caching              = "ReadWrite"
     storage_account_type = "Premium_LRS"
@@ -97,7 +99,10 @@ run "plan_external_changes" {
 
 
 class VmTagDriftTest(unittest.TestCase):
+    """Verify mocked VM plans preserve externally modified tags."""
+
     def test_external_tag_drift_is_not_reconciled(self):
+        """Check that added, removed and changed tags produce no VM update."""
         source = (ROOT / "main.tf").read_text()
         vm = source.split('resource "azurerm_linux_virtual_machine" "main" {', 1)[1]
         vm = vm.split("\n}\n", 1)[0]
@@ -117,15 +122,25 @@ class VmTagDriftTest(unittest.TestCase):
 
             init = subprocess.run(
                 [
-                    "terraform", "init", "-backend=false", "-input=false", "-no-color",
+                    "terraform",
+                    "init",
+                    "-backend=false",
+                    "-input=false",
+                    "-no-color",
                     f"-plugin-dir={ROOT / '.terraform/providers'}",
                 ],
-                cwd=path, capture_output=True, text=True, check=False,
+                cwd=path,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
             result = subprocess.run(
                 ["terraform", "test", "-json", "-verbose"],
-                cwd=path, capture_output=True, text=True, check=False,
+                cwd=path,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
