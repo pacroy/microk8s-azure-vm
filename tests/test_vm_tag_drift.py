@@ -112,12 +112,10 @@ class VmTagDriftTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "seed").mkdir()
-            (path / "main.tf").write_text(
-                RESOURCE.replace("  REPLACEMENT", lifecycle.group())
-            )
-            (path / "seed" / "main.tf").write_text(
-                RESOURCE.replace("REPLACEMENT", "tags = var.vm_tags")
-            )
+            vm_config = RESOURCE.replace("  REPLACEMENT", lifecycle.group())
+            seed_config = RESOURCE.replace("REPLACEMENT", "tags = var.vm_tags")
+            (path / "main.tf").write_text(vm_config)
+            (path / "seed" / "main.tf").write_text(seed_config)
             (path / "vm_tags.tftest.hcl").write_text(TEST)
 
             init = subprocess.run(
