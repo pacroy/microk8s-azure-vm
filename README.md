@@ -94,7 +94,7 @@ Use this method if you have [Azure service principal](https://learn.microsoft.co
     | frontdoor_private_link_location | Optional supported Front Door Private Link region. Defaults to `southeastasia`. |
     | dns01_azure | Azure DNS identifiers and Kubernetes Secret reference for DNS-01; see the cutover instructions. |
     | enable_frontdoor | Optional; defaults to `true`. Set `false` to remove Front Door and its WAF. |
-    | enable_frontdoor_logging | Optional; defaults to `true` for access and WAF logs. |
+    | enable_frontdoor_logging | Optional; defaults to `true` for WAF logs. |
     | retain_frontdoor_log_workspace | Optional; defaults to `true` independently of Front Door. Setting `false` deletes the workspace. |
     | frontdoor_log_retention_days | Optional workspace retention in days; defaults to 30. |
     | retain_public_web | Enables direct public HTTP/HTTPS, bypassing WAF; required when Front Door is disabled. |
@@ -351,7 +351,7 @@ provisioning or changing application traffic.
 1. Configure Terraform with `frontdoor_route_enabled=false`,
    `frontdoor_health_probe_path="/status"` for BookStack, and
    `waf_mode="Detection"`, then apply. The initial WAF policy uses Microsoft
-   Default Rule Set 2.1. Front Door access and WAF logs are enabled by default;
+   Default Rule Set 2.1. Front Door WAF logs are enabled by default;
    review [logging and WAF evaluation](#front-door-logging-and-waf-evaluation)
    before testing. For an existing deployment, set `retain_public_web=true` on the
    first apply only if needed to preserve its old public web path during
@@ -459,10 +459,13 @@ group, even in direct-access mode, independently of the Front Door profile.
 The default `PerGB2018` pay-as-you-go workspace has 30-day retention; set
 `frontdoor_log_retention_days` to a whole number from 30 to 730 to change it.
 With `enable_frontdoor=true` and `enable_frontdoor_logging=true` (the defaults),
-the profile diagnostic setting sends only `FrontDoorAccessLog` and
-`FrontDoorWebApplicationFirewallLog` to `AzureDiagnostics`. No health-probe
-logs, metric exports, extra destinations, sampling, daily cap, or long-term
-retention are configured. The workspace ID and name are available as
+the profile diagnostic setting sends only `FrontDoorWebApplicationFirewallLog`
+to `AzureDiagnostics`. It does not collect access logs, so general request and
+response visibility from this diagnostic setting is lost. After this change is
+applied, previously collected access logs remain in the workspace until their
+retention expires; no new access logs are collected by this setting. No
+health-probe logs, metric exports, extra destinations, sampling, daily cap, or
+long-term retention are configured. The workspace ID and name are available as
 `frontdoor_log_workspace_id` and `frontdoor_log_workspace_name` outputs.
 Ensure the Terraform identity can create the workspace and diagnostic setting.
 
@@ -475,7 +478,7 @@ retention below 31 days does not reduce that cost. A 30-day setting can retain
 data for 31 days; see [retention](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-retention-configure)
 for strict 30-day deletion. Choose retention for operational and legal needs.
 The [Front Door resource log reference](https://learn.microsoft.com/en-us/azure/frontdoor/monitor-front-door-reference#resource-logs)
-lists these categories as `AzureDiagnostics` and does not support the Basic
+lists this category as `AzureDiagnostics` and does not support the Basic
 log plan; this configuration uses Analytics, not Basic or Auxiliary.
 Inspect workspace **Usage and estimated costs** and Azure Cost Management for
 actual usage and charges, and configure budget alerts separately if desired.
@@ -505,15 +508,17 @@ curl -sS -D - -o /dev/null \
 ```
 
 Do not send credentials or secrets. Note the
-`X-Azure-Ref` response header. In the workspace's **Logs** page, run the
-following queries after allowing for ingestion delay. The table appears only
-after data arrives; an ordinary request need not trigger a WAF event. For a
-WAF event, use an approved, non-sensitive test request known to match a rule
-in your policy; do not assume one request proves all rules work.
+`X-Azure-Ref` response header. In the workspace's **Logs** page, run the WAF
+query after allowing for ingestion delay. The table appears only after data
+arrives; an ordinary request need not trigger a WAF event. For a WAF event, use
+an approved, non-sensitive test request known to match a rule in your policy;
+do not assume one request proves all rules work. The access-log query is only
+useful for previously collected data that has not expired; adjust its time
+range for the workspace retention period.
 
 ```kusto
 AzureDiagnostics
-| where TimeGenerated > ago(24h)
+| where TimeGenerated > ago(30d)
 | where ResourceProvider == "MICROSOFT.CDN"
 | where Category == "FrontDoorAccessLog"
 | project TimeGenerated, requestUri_s = column_ifexists("requestUri_s", ""), httpStatusCode_s = column_ifexists("httpStatusCode_s", ""), trackingReference_s = column_ifexists("trackingReference_s", "")
@@ -530,11 +535,12 @@ AzureDiagnostics
 ```
 
 To correlate a request, add
-`| where trackingReference_s == "YOUR_X_AZURE_REF"` after `project` in
-either query; compare both categories using the same reference. Rule names
-include the rule set and rule ID. For details, inspect an individual WAF
-record in the portal. Column availability varies as the table is populated;
-if a column is missing, inspect the raw records, including `AdditionalFields`.
+`| where trackingReference_s == "YOUR_X_AZURE_REF"` after `project` in the
+WAF query. Historical access logs, when available, can be compared using the
+same reference. Rule names include the rule set and rule ID. For details,
+inspect an individual WAF record in the portal. Column availability varies as
+the table is populated; if a column is missing, inspect the raw records,
+including `AdditionalFields`.
 Scope queries to the relevant profile when the workspace contains other data.
 See Microsoft's [WAF log schema and actions](https://learn.microsoft.com/en-us/azure/web-application-firewall/afds/waf-front-door-monitor).
 

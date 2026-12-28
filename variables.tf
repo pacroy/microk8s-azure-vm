@@ -121,7 +121,7 @@ variable "enable_frontdoor" {
 }
 
 variable "enable_frontdoor_logging" {
-  description = "Send Front Door access and WAF logs to the dedicated Log Analytics workspace when Front Door is enabled."
+  description = "Send Front Door WAF logs to the dedicated Log Analytics workspace when Front Door is enabled."
   type        = bool
   default     = true
   nullable    = false

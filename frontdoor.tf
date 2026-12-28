@@ -57,10 +57,6 @@ resource "azurerm_monitor_diagnostic_setting" "frontdoor" {
   log_analytics_destination_type = "AzureDiagnostics"
 
   enabled_log {
-    category = "FrontDoorAccessLog"
-  }
-
-  enabled_log {
     category = "FrontDoorWebApplicationFirewallLog"
   }
 }

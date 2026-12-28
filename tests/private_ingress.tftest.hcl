@@ -211,10 +211,10 @@ run "logging_defaults" {
       azurerm_monitor_diagnostic_setting.frontdoor[0].log_analytics_destination_type == "AzureDiagnostics" &&
       azurerm_monitor_diagnostic_setting.frontdoor[0].storage_account_id == null &&
       azurerm_monitor_diagnostic_setting.frontdoor[0].eventhub_authorization_rule_id == null &&
-      toset([for log in azurerm_monitor_diagnostic_setting.frontdoor[0].enabled_log : log.category]) == toset(["FrontDoorAccessLog", "FrontDoorWebApplicationFirewallLog"]) &&
+      toset([for log in azurerm_monitor_diagnostic_setting.frontdoor[0].enabled_log : log.category]) == toset(["FrontDoorWebApplicationFirewallLog"]) &&
       length(azurerm_monitor_diagnostic_setting.frontdoor[0].enabled_metric) == 0
     )
-    error_message = "Default diagnostics must send only access and WAF logs to the retained pay-as-you-go workspace."
+    error_message = "Default diagnostics must send only WAF logs to the retained pay-as-you-go workspace."
   }
 }
 
