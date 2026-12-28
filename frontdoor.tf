@@ -51,10 +51,9 @@ resource "azurerm_log_analytics_workspace" "frontdoor" {
 resource "azurerm_monitor_diagnostic_setting" "frontdoor" {
   count = var.enable_frontdoor && var.enable_frontdoor_logging && var.retain_frontdoor_log_workspace ? 1 : 0
 
-  name                           = "frontdoor-logs"
-  target_resource_id             = azurerm_cdn_frontdoor_profile.main[0].id
-  log_analytics_workspace_id     = azurerm_log_analytics_workspace.frontdoor[0].id
-  log_analytics_destination_type = "AzureDiagnostics"
+  name                       = "frontdoor-logs"
+  target_resource_id         = azurerm_cdn_frontdoor_profile.main[0].id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.frontdoor[0].id
 
   enabled_log {
     category = "FrontDoorWebApplicationFirewallLog"

@@ -459,11 +459,15 @@ group, even in direct-access mode, independently of the Front Door profile.
 The default `PerGB2018` pay-as-you-go workspace has 30-day retention; set
 `frontdoor_log_retention_days` to a whole number from 30 to 730 to change it.
 With `enable_frontdoor=true` and `enable_frontdoor_logging=true` (the defaults),
-the profile diagnostic setting sends only `FrontDoorWebApplicationFirewallLog`
-to `AzureDiagnostics`. It does not collect access logs, so general request and
-response visibility from this diagnostic setting is lost. After this change is
-applied, previously collected access logs remain in the workspace until their
-retention expires; no new access logs are collected by this setting. No
+the profile diagnostic setting enables only
+`FrontDoorWebApplicationFirewallLog`. The Log Analytics destination type is
+left to the provider and Azure; `AzureDiagnostics` is expected. Verify the
+actual destination, WAF log delivery, and whether destination-type drift
+recurs with a live Azure refresh and workspace query. The setting does not
+collect access logs, so general request and response visibility from this
+diagnostic setting is lost. After this change is applied, previously
+collected access logs remain in the workspace until their retention expires;
+no new access logs are collected by this setting. No
 health-probe logs, metric exports, extra destinations, sampling, daily cap, or
 long-term retention are configured. The workspace ID and name are available as
 `frontdoor_log_workspace_id` and `frontdoor_log_workspace_name` outputs.
@@ -514,7 +518,8 @@ arrives; an ordinary request need not trigger a WAF event. For a WAF event, use
 an approved, non-sensitive test request known to match a rule in your policy;
 do not assume one request proves all rules work. The access-log query is only
 useful for previously collected data that has not expired; adjust its time
-range for the workspace retention period.
+range for the workspace retention period. These queries assume the logs use
+the `AzureDiagnostics` table; verify the destination after deployment.
 
 ```kusto
 AzureDiagnostics

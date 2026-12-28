@@ -208,7 +208,6 @@ run "logging_defaults" {
       output.frontdoor_log_workspace_name == azurerm_log_analytics_workspace.frontdoor[0].name &&
       azurerm_monitor_diagnostic_setting.frontdoor[0].target_resource_id == azurerm_cdn_frontdoor_profile.main[0].id &&
       azurerm_monitor_diagnostic_setting.frontdoor[0].log_analytics_workspace_id == output.frontdoor_log_workspace_id &&
-      azurerm_monitor_diagnostic_setting.frontdoor[0].log_analytics_destination_type == "AzureDiagnostics" &&
       azurerm_monitor_diagnostic_setting.frontdoor[0].storage_account_id == null &&
       azurerm_monitor_diagnostic_setting.frontdoor[0].eventhub_authorization_rule_id == null &&
       toset([for log in azurerm_monitor_diagnostic_setting.frontdoor[0].enabled_log : log.category]) == toset(["FrontDoorWebApplicationFirewallLog"]) &&
