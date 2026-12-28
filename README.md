@@ -22,6 +22,9 @@ The following resources will be created:
 - An internal Standard Load Balancer and Private Link Service for HTTPS to the ingress NodePort.
 - Azure Front Door Premium with a custom domain and WAF by default. Front Door can be disabled for direct public access; the WAF is then absent.
 
+Terraform ignores changes to all Linux VM tags after creation; it does not
+reconcile subsequent tag changes.
+
 The Linux virtual machine will also be initialized using [cloud-init](https://cloudinit.readthedocs.io/en/latest/) configuration that perform the following:
 
 - Update and upgrade software packages
