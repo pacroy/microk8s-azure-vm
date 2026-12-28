@@ -193,6 +193,10 @@ resource "azurerm_linux_virtual_machine" "main" {
     type = "SystemAssigned"
   }
 
+  lifecycle {
+    ignore_changes = [tags]
+  }
+
   custom_data = data.cloudinit_config.init.rendered
 }
 
